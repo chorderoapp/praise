@@ -12,7 +12,8 @@
  *     notes:      { piano: [[startMs, endMs, midi, velocity], …], … } }
  *
  * The keyboard's layout is the app's own (`src/features/extraction/lead/keyboardGeometry.ts`),
- * ported, and a test keeps the two the same.
+ * ported, and so is the Lead screen's "Now": what an instrument's notes are and the chord they make
+ * (`noteTimeline.ts`, `chordName.ts`, `noteNames.ts`). Tests keep each port the same as the app.
  */
 (function (root) {
   'use strict';
@@ -47,6 +48,52 @@
   let HIGHEST = 108;
 
   let LIMITS = { chords: 20000, notes: 200000, nameLength: 24 };
+
+  /** The player's speed: half to one and a half, in steps of 5%. */
+  let RATE_MIN = 0.5;
+  let RATE_MAX = 1.5;
+  let RATE_STEP = 0.05;
+
+  // The app's Lead "Now" (`chordName.ts`): how long a chord stays named, and how far back the notes
+  // of a broken chord are gathered.
+  let HOLD_MS = 1500;
+  let GAP_HOLD_MS = 500;
+  let RECENT_MS = 900;
+  /** Spelled with sharps: the app's default (`CHROMATIC`, `src/features/chords/notes.ts`). */
+  let NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  /** Every kind of chord named, commonest first, with its suffix and its notes above the root. */
+  let CHORD_KINDS = [
+    ['', [0, 4, 7]],
+    ['m', [0, 3, 7]],
+    ['7', [0, 4, 7, 10]],
+    ['m7', [0, 3, 7, 10]],
+    ['maj7', [0, 4, 7, 11]],
+    ['sus4', [0, 5, 7]],
+    ['sus2', [0, 2, 7]],
+    ['5', [0, 7]],
+    ['dim', [0, 3, 6]],
+    ['aug', [0, 4, 8]],
+    ['6', [0, 4, 7, 9]],
+    ['m6', [0, 3, 7, 9]],
+    ['add9', [0, 4, 7, 14]],
+    ['9', [0, 4, 7, 10, 14]],
+    ['m9', [0, 3, 7, 10, 14]],
+    ['maj9', [0, 4, 7, 11, 14]],
+    ['7sus4', [0, 5, 7, 10]],
+    ['m7b5', [0, 3, 6, 10]],
+    ['dim7', [0, 3, 6, 9]],
+    ['11', [0, 7, 10, 14, 17]],
+    ['13', [0, 4, 7, 10, 14, 21]],
+  ];
+  let CHORD_TEMPLATES = CHORD_KINDS.map(function (kind, rank) {
+    let tones = [];
+    kind[1].forEach(function (interval) {
+      if (tones.indexOf(interval % 12) < 0) tones.push(interval % 12);
+    });
+    // The perfect fifth may be left out, but not from a power chord, which is nothing else.
+    let optional = kind[0] === '5' || tones.indexOf(7) < 0 ? [] : [7];
+    return { rank: rank, suffix: kind[0], tones: tones, optional: optional };
+  });
   let UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
   function isNumber(value) {
@@ -118,10 +165,10 @@
     let notes = raw.notes !== null && typeof raw.notes === 'object' ? raw.notes : {};
     PITCHED.forEach(function (stem) {
       let list = readNotes(notes[stem], false);
-      if (list.length > 0) parts[stem] = noteList(list);
+      if (list.length > 0) parts[stem] = withSteps(noteList(list));
     });
     let piano = readNotes(raw.chordPiano, true);
-    if (piano.length > 0) parts.chords = noteList(piano);
+    if (piano.length > 0) parts.chords = withSteps(noteList(piano));
 
     let durationMs = isNumber(raw.durationMs) && raw.durationMs > 0 ? raw.durationMs : 0;
     let key = typeof raw.key === 'string' && raw.key.trim() !== '' ? raw.key.trim() : null;
@@ -167,6 +214,252 @@
     return out.sort(function (a, b) {
       return a - b;
     });
+  }
+
+  // --- What an instrument plays now: the app's Lead "Now" -------------------------------------------
+
+  function pitchClassOf(midi) {
+    return ((midi % 12) + 12) % 12;
+  }
+
+  /** "C4", "F#3": middle C is C4 (`noteNames.ts`). */
+  function noteName(midi) {
+    return NOTE_NAMES[pitchClassOf(midi)] + (Math.floor(midi / 12) - 1);
+  }
+
+  /**
+   * The notes as steps (`noteTimeline.ts`): between two neighbouring boundaries (a note starting or
+   * ending) what sounds does not change. `times` are the steps' starts; step i's pitches, lowest
+   * first, are `pitches[offsets[i]]` up to `pitches[offsets[i + 1]]`.
+   */
+  function buildSteps(notes) {
+    if (notes.length === 0) return { times: [], offsets: [0], pitches: [] };
+    let bounds = {};
+    let times = [];
+    notes.forEach(function (note) {
+      [note.start, note.end].forEach(function (at) {
+        if (!bounds[at]) {
+          bounds[at] = true;
+          times.push(at);
+        }
+      });
+    });
+    times.sort(function (a, b) {
+      return a - b;
+    });
+    let sorted = notes.slice().sort(function (a, b) {
+      return a.start - b.start;
+    });
+    let offsets = [0];
+    let pitches = [];
+    let active = [];
+    let next = 0;
+    times.forEach(function (at) {
+      active = active.filter(function (note) {
+        return note.end > at;
+      });
+      while (next < sorted.length && sorted[next].start <= at) {
+        if (sorted[next].end > at) active.push(sorted[next]);
+        next += 1;
+      }
+      let seen = {};
+      let sounding = [];
+      active.forEach(function (note) {
+        if (!seen[note.midi]) {
+          seen[note.midi] = true;
+          sounding.push(note.midi);
+        }
+      });
+      sounding.sort(function (a, b) {
+        return a - b;
+      });
+      Array.prototype.push.apply(pitches, sounding);
+      offsets.push(pitches.length);
+    });
+    return { times: times, offsets: offsets, pitches: pitches };
+  }
+
+  /** The step sounding at `ms`: -1 before the first note. */
+  function stepAt(times, ms) {
+    let low = 0;
+    let high = times.length - 1;
+    let found = -1;
+    while (low <= high) {
+      let mid = (low + high) >> 1;
+      if (times[mid] <= ms) {
+        found = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    return found;
+  }
+
+  /** The pitches sounding in step `step`, lowest first; none for -1. */
+  function pitchesOf(steps, step) {
+    if (step < 0) return [];
+    let from = steps.offsets[step] || 0;
+    let to = steps.offsets[step + 1];
+    return steps.pitches.slice(from, to === undefined ? from : to);
+  }
+
+  let chordCache = {};
+
+  function isBetter(a, b) {
+    for (let i = 0; i < a.length; i += 1) {
+      if (a[i] !== b[i]) return a[i] < b[i];
+    }
+    return false;
+  }
+
+  function findChord(classes, bass) {
+    let key = classes.join(',') + '/' + bass;
+    if (Object.prototype.hasOwnProperty.call(chordCache, key)) return chordCache[key];
+    let best = null;
+    classes.forEach(function (root) {
+      CHORD_TEMPLATES.forEach(function (template) {
+        let tones = template.tones.map(function (interval) {
+          return (root + interval) % 12;
+        });
+        // Every note sounding must be in the chord…
+        let fits = classes.every(function (pc) {
+          return tones.indexOf(pc) >= 0;
+        });
+        if (!fits) return;
+        // …and the chord may leave out only its fifth.
+        let missing = template.tones.filter(function (interval) {
+          return classes.indexOf((root + interval) % 12) < 0;
+        });
+        let allowed = missing.every(function (interval) {
+          return template.optional.indexOf(interval) >= 0;
+        });
+        if (!allowed) return;
+        let score = [root === bass ? 0 : 1, missing.length, template.tones.length, template.rank];
+        if (best === null || isBetter(score, best.score)) {
+          best = { score: score, root: root, suffix: template.suffix, tones: tones };
+        }
+      });
+    });
+    let found =
+      best === null
+        ? null
+        : { root: best.root, suffix: best.suffix, bass: bass, tones: best.tones };
+    chordCache[key] = found;
+    return found;
+  }
+
+  /**
+   * The chord these pitches make ("C", "Am7", "G/B"), or null (`chordName.ts`'s `nameChord`). With
+   * `power` false three different notes are needed: a fifth heard mid-arpeggio is not a chord.
+   */
+  function nameChord(midis, power) {
+    let allowPower = power !== false;
+    if (midis.length < 2) return null;
+    let classes = [];
+    midis.forEach(function (midi) {
+      let pc = pitchClassOf(midi);
+      if (classes.indexOf(pc) < 0) classes.push(pc);
+    });
+    classes.sort(function (a, b) {
+      return a - b;
+    });
+    if (classes.length < (allowPower ? 2 : 3)) return null;
+    let bass = pitchClassOf(Math.min.apply(null, midis));
+    let found = findChord(classes, bass);
+    if (found === null) return null;
+    if (classes.length === 2 && found.suffix !== '5') return null;
+    let slash = found.bass === found.root ? '' : '/' + NOTE_NAMES[found.bass];
+    let tones = found.tones.slice();
+    if (tones.indexOf(found.bass) < 0) tones.push(found.bass);
+    return { name: NOTE_NAMES[found.root] + found.suffix + slash, tones: tones };
+  }
+
+  /** The chord to show from `fromMs` to `toMs`, given the one shown before (`followChord`). */
+  function followChord(previous, sounding, recent, fromMs, toMs) {
+    // Gone back in time, a seek: nothing before still counts.
+    let before = previous !== null && fromMs >= previous.lastMs ? previous : null;
+    if (sounding.length === 0) {
+      // A breath between notes keeps the chord; a rest does not.
+      return before !== null && toMs - before.lastMs <= GAP_HOLD_MS ? before : null;
+    }
+    let named = nameChord(sounding) || nameChord(sounding.concat(recent), false);
+    if (named !== null) return { chord: named, lastMs: toMs, heardMs: toMs };
+    let stillIt =
+      before !== null &&
+      fromMs - before.heardMs <= HOLD_MS &&
+      sounding.every(function (midi) {
+        return before.chord.tones.indexOf(pitchClassOf(midi)) >= 0;
+      });
+    if (stillIt) return { chord: before.chord, lastMs: toMs, heardMs: before.heardMs };
+    return null;
+  }
+
+  /**
+   * The chord to show in every step of a part (`chordsOfSteps`), worked out once, in order, so a step
+   * reached by a seek reads as it would have played into. `notes` are sorted by start.
+   */
+  function chordsOfSteps(steps, notes) {
+    let names = [];
+    let held = null;
+    let sounding = [];
+    let recent = [];
+    let next = 0;
+    let midiOf = function (note) {
+      return note.midi;
+    };
+    for (let step = 0; step < steps.times.length; step += 1) {
+      let fromMs = steps.times[step];
+      let toMs = step + 1 < steps.times.length ? steps.times[step + 1] : fromMs;
+      sounding = sounding.filter(function (note) {
+        return note.end > fromMs;
+      });
+      recent = recent.filter(function (note) {
+        return note.start > fromMs - RECENT_MS;
+      });
+      while (next < notes.length && notes[next].start <= fromMs) {
+        let note = notes[next];
+        if (note.end > fromMs) sounding.push(note);
+        if (note.start > fromMs - RECENT_MS) recent.push(note);
+        next += 1;
+      }
+      held = followChord(held, sounding.map(midiOf), recent.map(midiOf), fromMs, toMs);
+      names.push(held === null ? null : held.chord.name);
+    }
+    return names;
+  }
+
+  /** A part with its steps and the chord named at each, for the "Now playing" panel. */
+  function withSteps(list) {
+    let steps = buildSteps(list.notes);
+    list.steps = steps;
+    list.chordNames = chordsOfSteps(steps, list.notes);
+    return list;
+  }
+
+  /** What a part plays at `ms`: its pitches, lowest first, and the chord they make (or null). */
+  function playingAt(list, ms) {
+    if (!list || !list.steps) return { pitches: [], chord: null };
+    let step = stepAt(list.steps.times, ms);
+    return {
+      pitches: pitchesOf(list.steps, step),
+      chord: step >= 0 ? list.chordNames[step] || null : null,
+    };
+  }
+
+  // --- Speed ---------------------------------------------------------------------------------------
+
+  /** One step slower (`direction` -1) or faster (1), kept between half and one and a half. */
+  function stepRate(rate, direction) {
+    let current = isNumber(rate) ? rate : 1;
+    let steps = Math.round(current / RATE_STEP) + (direction > 0 ? 1 : direction < 0 ? -1 : 0);
+    let next = Math.round(steps * RATE_STEP * 100) / 100;
+    return Math.min(RATE_MAX, Math.max(RATE_MIN, next));
+  }
+
+  /** "75%". */
+  function formatRate(rate) {
+    return Math.round((isNumber(rate) ? rate : 1) * 100) + '%';
   }
 
   /** The chord sounding at `ms` and the one after it, and how far through to the change. */
@@ -425,11 +718,16 @@
     return { tab: 'instruments', id: match[1] && UUID.test(match[1]) ? match[1] : null };
   }
 
-  /** What a key does in the player: play or pause, back or ahead five seconds, a row's switch. */
+  /**
+   * What a key does in the player: play or pause, back or ahead five seconds, slower or faster, a
+   * row's switch.
+   */
   function shortcut(key) {
     if (key === ' ' || key === 'Spacebar' || key === 'k') return { action: 'toggle' };
     if (key === 'ArrowLeft') return { action: 'seek', by: -5 };
     if (key === 'ArrowRight') return { action: 'seek', by: 5 };
+    if (key === '-' || key === '_') return { action: 'rate', by: -1 };
+    if (key === '=' || key === '+') return { action: 'rate', by: 1 };
     if (/^[1-7]$/.test(key)) return { action: 'switch', row: Number(key) - 1 };
     return null;
   }
@@ -443,7 +741,20 @@
     DRIFT_TOLERANCE_S: DRIFT_TOLERANCE_S,
     LOWEST: LOWEST,
     HIGHEST: HIGHEST,
+    RATE_MIN: RATE_MIN,
+    RATE_MAX: RATE_MAX,
     isBlackKey: isBlackKey,
+    pitchClassOf: pitchClassOf,
+    noteName: noteName,
+    buildSteps: buildSteps,
+    stepAt: stepAt,
+    pitchesOf: pitchesOf,
+    nameChord: nameChord,
+    followChord: followChord,
+    chordsOfSteps: chordsOfSteps,
+    playingAt: playingAt,
+    stepRate: stepRate,
+    formatRate: formatRate,
     readLead: readLead,
     noteList: noteList,
     notesBetween: notesBetween,

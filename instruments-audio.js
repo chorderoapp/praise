@@ -16,6 +16,9 @@
  * the first stem and re-anchored whenever they part by more than 50 ms: smooth between the elements'
  * own coarse updates, and never far from what is heard.
  *
+ * **Speed** (`setRate`) is every element's `playbackRate`, with its pitch kept (`preservesPitch`):
+ * the clock runs at the same rate, and the piano's notes are scheduled and held that much longer.
+ *
  * Without Web Audio (very old browsers) the stems are muted instead, and there is no piano.
  */
 (function (root) {
@@ -99,6 +102,7 @@
     let scheduleTimer = null;
     let unlocked = false;
     let endedListeners = [];
+    let rate = 1;
 
     function audioNow() {
       return ctx ? ctx.currentTime : performance.now() / 1000;
@@ -118,7 +122,7 @@
       let lead = first();
       if (!lead) return 0;
       if (!playing) return lead.currentTime;
-      let at = anchor.song + (audioNow() - anchor.ctx);
+      let at = anchor.song + (audioNow() - anchor.ctx) * rate;
       return Math.min(at, lead.duration || at);
     }
 
@@ -202,12 +206,12 @@
     function schedulePiano() {
       if (!ctx || !playing || !piano.on || piano.notes.length === 0) return;
       let song = time();
-      let until = (song + AHEAD_S) * 1000;
+      let until = (song + AHEAD_S * rate) * 1000;
       let now = audioNow();
       while (piano.next < piano.notes.length && piano.notes[piano.next].start < until) {
         let note = piano.notes[piano.next];
-        let when = now + Math.max(0, note.start / 1000 - song);
-        voice(note.midi, note.velocity, when, (note.end - note.start) / 1000);
+        let when = now + Math.max(0, note.start / 1000 - song) / rate;
+        voice(note.midi, note.velocity, when, (note.end - note.start) / 1000 / rate);
         piano.next += 1;
       }
     }
@@ -226,6 +230,15 @@
         tracks[index + 1].element.currentTime = lead.currentTime;
       });
       if (Math.abs(time() - lead.currentTime) > 0.05) reanchor();
+    }
+
+    /** The element plays at the player's speed, its pitch kept. */
+    function applyRate(element) {
+      element.defaultPlaybackRate = rate;
+      element.playbackRate = rate;
+      element.preservesPitch = true;
+      element.mozPreservesPitch = true;
+      element.webkitPreservesPitch = true;
     }
 
     function startTimers() {
@@ -296,6 +309,7 @@
           let element = new Audio();
           element.preload = 'auto';
           element.src = part.url;
+          applyRate(element);
           let gain = null;
           if (ctx) {
             let source = ctx.createMediaElementSource(element);
@@ -374,6 +388,27 @@
 
       isPlaying: function () {
         return playing;
+      },
+
+      /** Play at `next` times the speed (half to one and a half), the pitch kept. */
+      setRate: function (next) {
+        let clamped = Math.min(core.RATE_MAX, Math.max(core.RATE_MIN, next));
+        if (!(clamped > 0) || clamped === rate) return;
+        let at = time();
+        rate = clamped;
+        tracks.forEach(function (track) {
+          applyRate(track.element);
+        });
+        if (!playing) return;
+        anchor = { song: at, ctx: audioNow() };
+        // The notes already queued were timed for the old speed.
+        hushPiano();
+        seekPiano(at);
+        schedulePiano();
+      },
+
+      rate: function () {
+        return rate;
       },
       time: time,
       duration: duration,

@@ -10,7 +10,8 @@
   --accent-ink: #6b3a06;
   --danger: #b3261e;
 
-  /* The Instruments tab: one colour per instrument, the piano's keys and the falling notes' lane. */
+  /* The Instruments tab: one colour per instrument, the falling notes' lane, and what the piano's
+     keys sit in. The keys themselves are a real piano's ivory and ebony in either theme. */
   --part-vocals: #c2416b;
   --part-guitar: #c8551e;
   --part-bass: #1f8a7a;
@@ -20,9 +21,8 @@
   --part-chords: #a87800;
   --roll-bg: #efe5d4;
   --roll-line: #e0d3bf;
-  --key-white: #fffdf8;
-  --key-black: #2b2620;
-  --key-edge: #b9ab98;
+  --piano-body: #1c1510;
+  --felt: #7a2026;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -46,9 +46,8 @@
     --part-chords: #f2c14e;
     --roll-bg: #1a1713;
     --roll-line: #2c2721;
-    --key-white: #d9d0c2;
-    --key-black: #15130f;
-    --key-edge: #6b6157;
+    --piano-body: #0e0b08;
+    --felt: #5c171c;
   }
 }
 
@@ -479,8 +478,14 @@ button:disabled {
   background: var(--part-chords);
 }
 
+.stage-row {
+  display: grid;
+  gap: 12px;
+}
+
 .stage {
   position: relative;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 14px;
   overflow: hidden;
@@ -505,11 +510,144 @@ button:disabled {
   display: none;
 }
 
+/* The side panel: beside the piano where there is room, under it where there is not. */
+@media (min-width: 760px) {
+  .stage-row.with-panel {
+    grid-template-columns: minmax(0, 1fr) 280px;
+    align-items: start;
+  }
+}
+
+.now-panel {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  overflow-y: auto;
+}
+
+.now-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.now-head h3 {
+  margin: 0 0 0 4px;
+  font-size: 15px;
+}
+
+.now-close {
+  min-height: 36px;
+  width: 36px;
+}
+
+.now-cards {
+  display: grid;
+  gap: 8px;
+}
+
+@media (max-width: 759px) {
+  .now-cards {
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
+}
+
+.now-card {
+  display: grid;
+  gap: 4px;
+  padding: 6px 10px 8px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--c);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.now-card.muted {
+  opacity: 0.55;
+}
+
+.now-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.now-card h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.now-chord {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--c);
+  white-space: nowrap;
+}
+
+.now-next {
+  font-weight: 400;
+}
+
+.now-next:not(:empty)::before {
+  content: '· ';
+}
+
+.now-notes {
+  margin: 0;
+  min-height: 1.4em;
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mini-keys {
+  display: block;
+  width: 100%;
+  height: 40px;
+  border-radius: 6px;
+}
+
 .transport {
   display: grid;
-  grid-template-columns: auto auto auto 1fr;
+  grid-template-columns: auto auto auto 1fr auto;
   align-items: center;
   gap: 10px;
+}
+
+.speed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.speed-label {
+  margin-right: 4px;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+
+.speed .round {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.speed-value {
+  min-width: 64px;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
 }
 
 .transport .seek {
@@ -563,7 +701,7 @@ button:disabled {
 
 .parts {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -572,7 +710,7 @@ button:disabled {
 
 .part {
   display: grid;
-  grid-template-columns: auto 1fr auto auto auto;
+  grid-template-columns: auto 1fr auto auto auto auto;
   align-items: center;
   gap: 10px;
   padding: 8px 10px 8px 14px;
@@ -625,13 +763,15 @@ button:disabled {
   color: var(--surface);
 }
 
-.show[aria-pressed='true'] {
+.show[aria-pressed='true'],
+.side[aria-pressed='true'] {
   border-color: var(--c);
   background: var(--c);
   color: var(--surface);
 }
 
-.show:disabled {
+.show:disabled,
+.side:disabled {
   opacity: 0.35;
   cursor: not-allowed;
 }
@@ -659,8 +799,27 @@ button:disabled {
     display: none;
   }
 
+  .parts {
+    grid-template-columns: 1fr;
+  }
+
   .part {
-    grid-template-columns: auto 1fr auto auto;
+    grid-template-columns: auto 1fr auto auto auto;
+  }
+
+  /* The speed gets a line of its own, under the seek bar. */
+  .transport {
+    grid-template-columns: auto auto auto 1fr;
+  }
+
+  .transport .seek {
+    order: 1;
+  }
+
+  .speed {
+    grid-column: 1 / -1;
+    justify-self: end;
+    order: 2;
   }
 }
 

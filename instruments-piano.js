@@ -1,0 +1,339 @@
+/*
+ * The Instruments player's piano, drawn to look like a real one: seen from the front and a little
+ * above, so each key shows its top and, at the bottom, its front edge. Ivory keys with a soft
+ * gradient and a thick front lip; black keys raised, with a bevel, a glossy top, a front face and a
+ * shadow cast on the ivory. A pressed key sinks (its front edge mostly hidden, its top a little
+ * lower) and takes the colour of the instrument playing it.
+ *
+ * The layout stays flat — every key where `keyboardLayout` puts it — so the notes falling from above
+ * land exactly on their keys. The keys keep a real piano's colours in light and dark themes, as the
+ * app's chord diagrams do: a key's colour says which note it is. Only the body and the felt behind
+ * them come from the page.
+ *
+ * Fast enough for every frame: the unlit white keys are drawn once per size into an offscreen
+ * canvas; a frame copies them, draws the pressed white keys over, then the black keys and the felt.
+ */
+(function (root) {
+  'use strict';
+
+  let IVORY_BACK = '#fffdf6';
+  let IVORY_FRONT = '#eee5cf';
+  let LIP_TOP = '#ddd1b6';
+  let LIP_BOTTOM = '#b9aa8c';
+  let LIP_LINE = '#a6967a';
+  let EBONY = '#0b0a0d';
+  let EBONY_TOP = '#45444b';
+  let EBONY_MID = '#151418';
+  let EBONY_LOW = '#222126';
+  let EBONY_FRONT = '#4a4950';
+
+  /** A white key's front edge, of its length; a black key's length, of a white key's top. */
+  let LIP = 0.09;
+  let BLACK_LENGTH = 0.64;
+  /** What is left of a key's front edge when it is down, and how far its top drops (of its length). */
+  let PRESSED_LIP = 0.4;
+  let SINK = 0.018;
+
+  function hexToRgb(colour) {
+    let match = /^#([0-9a-f]{6})$/i.exec(String(colour || '').trim());
+    if (match === null) return null;
+    let n = parseInt(match[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  /** `a` moved `t` of the way to `b`; `a` as it is when either is not a #rrggbb colour. */
+  function mix(a, b, t) {
+    let x = hexToRgb(a);
+    let y = hexToRgb(b);
+    if (x === null || y === null) return a;
+    return (
+      'rgb(' +
+      [0, 1, 2]
+        .map(function (i) {
+          return Math.round(x[i] + (y[i] - x[i]) * t);
+        })
+        .join(',') +
+      ')'
+    );
+  }
+
+  function withAlpha(colour, alpha) {
+    let x = hexToRgb(colour);
+    if (x === null) return 'rgba(0,0,0,' + alpha + ')';
+    return 'rgba(' + x.join(',') + ',' + alpha + ')';
+  }
+
+  /** Where the parts of a keyboard `height` tall sit, from its top edge. */
+  function metrics(height) {
+    let felt = Math.max(2, Math.round(height * 0.035));
+    let length = height - felt;
+    let lip = Math.max(3, length * LIP);
+    let blackLength = (length - lip) * BLACK_LENGTH;
+    return {
+      felt: felt,
+      length: length,
+      lip: lip,
+      sink: Math.max(1, length * SINK),
+      blackLength: blackLength,
+      blackFront: Math.max(2.5, blackLength * 0.1),
+    };
+  }
+
+  /** A rectangle with its bottom corners rounded. */
+  function bottomRounded(pen, x, y, w, h, r) {
+    let radius = Math.max(0, Math.min(r, w / 2, h));
+    pen.beginPath();
+    pen.moveTo(x, y);
+    pen.lineTo(x + w, y);
+    pen.lineTo(x + w, y + h - radius);
+    pen.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    pen.lineTo(x + radius, y + h);
+    pen.quadraticCurveTo(x, y + h, x, y + h - radius);
+    pen.closePath();
+    pen.fill();
+  }
+
+  /** One white key, its top at `top`: ivory, or pressed and in `colour`. */
+  function drawWhite(pen, key, top, m, colour, body) {
+    let x = key.x + 0.5;
+    let w = Math.max(1, key.width - 1);
+    let bottom = top + m.length;
+    let pressed = Boolean(colour);
+    let lip = pressed ? m.lip * PRESSED_LIP : m.lip;
+    let faceTop = top + (pressed ? m.sink : 0);
+    let faceBottom = bottom - lip;
+    let corner = Math.min(4, w * 0.18);
+
+    if (pressed) {
+      // The gap a key leaves at the back when it goes down.
+      pen.fillStyle = body;
+      pen.fillRect(key.x, top, key.width, m.length);
+    }
+    let face = pen.createLinearGradient(0, faceTop, 0, faceBottom);
+    if (pressed) {
+      face.addColorStop(0, mix(colour, '#000000', 0.18));
+      face.addColorStop(0.5, colour);
+      face.addColorStop(1, mix(colour, '#ffffff', 0.28));
+    } else {
+      face.addColorStop(0, IVORY_BACK);
+      face.addColorStop(1, IVORY_FRONT);
+    }
+    pen.fillStyle = face;
+    pen.fillRect(x, faceTop, w, faceBottom - faceTop);
+
+    // The front edge, seen from above: darker, with a crease where it meets the top.
+    let front = pen.createLinearGradient(0, faceBottom, 0, bottom);
+    front.addColorStop(0, pressed ? mix(colour, '#000000', 0.25) : LIP_TOP);
+    front.addColorStop(1, pressed ? mix(colour, '#000000', 0.45) : LIP_BOTTOM);
+    pen.fillStyle = front;
+    bottomRounded(pen, x, faceBottom, w, bottom - faceBottom, corner);
+    pen.fillStyle = pressed ? mix(colour, '#000000', 0.4) : LIP_LINE;
+    pen.fillRect(x, faceBottom, w, 1);
+
+    // Light on the left edge, shade on the right: the key is a block, not a stripe.
+    pen.fillStyle = pressed ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.85)';
+    pen.fillRect(x, faceTop, 1, faceBottom - faceTop);
+    pen.fillStyle = 'rgba(0,0,0,0.08)';
+    pen.fillRect(x + w - 1, faceTop, 1, faceBottom - faceTop);
+  }
+
+  /** One black key, its top at `top`: raised ebony, or pressed and in `colour`. */
+  function drawBlack(pen, key, top, m, colour) {
+    let x = key.x;
+    let w = key.width;
+    let length = m.blackLength;
+    let pressed = Boolean(colour);
+    let front = pressed ? m.blackFront * PRESSED_LIP : m.blackFront;
+    let inset = Math.max(1, w * 0.13);
+    let shadow = Math.max(2, w * 0.18);
+
+    // Its shadow on the ivory, to the right and a little in front, fading out.
+    pen.fillStyle = 'rgba(0,0,0,0.13)';
+    pen.fillRect(x + 1, top, w + shadow, length + shadow * 0.8);
+    pen.fillStyle = 'rgba(0,0,0,0.06)';
+    pen.fillRect(x + 2, top, w + shadow * 1.8, length + shadow * 1.5);
+
+    // The body: its sides are the bevel around the top.
+    pen.fillStyle = EBONY;
+    bottomRounded(pen, x, top, w, length, 2);
+
+    let faceTop = top + (pressed ? m.sink : 0);
+    let faceBottom = top + length - front - Math.max(1, length * 0.05);
+    let gloss = pen.createLinearGradient(0, faceTop, 0, faceBottom);
+    if (pressed) {
+      gloss.addColorStop(0, mix(colour, '#ffffff', 0.25));
+      gloss.addColorStop(0.45, mix(colour, '#000000', 0.25));
+      gloss.addColorStop(1, mix(colour, '#000000', 0.05));
+    } else {
+      gloss.addColorStop(0, EBONY_TOP);
+      gloss.addColorStop(0.35, EBONY_MID);
+      gloss.addColorStop(1, EBONY_LOW);
+    }
+    pen.fillStyle = gloss;
+    pen.fillRect(x + inset, faceTop, w - inset * 2, faceBottom - faceTop);
+
+    // The front face, lit from the front.
+    pen.fillStyle = pressed ? mix(colour, '#000000', 0.35) : EBONY_FRONT;
+    bottomRounded(pen, x + inset * 0.5, top + length - front, w - inset, front, 1.5);
+
+    // A highlight down the top, and the rim where the top turns into the front.
+    pen.fillStyle = pressed ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.17)';
+    pen.fillRect(
+      x + inset + 1,
+      faceTop + 2,
+      Math.max(1, w * 0.09),
+      Math.max(0, faceBottom - faceTop - 4),
+    );
+    pen.fillStyle = 'rgba(255,255,255,0.22)';
+    pen.fillRect(x + inset, faceBottom - 1, w - inset * 2, 1);
+  }
+
+  /** The felt along the back, and the fallboard's shadow on the keys. */
+  function drawBack(pen, width, top, m, felt) {
+    let shade = pen.createLinearGradient(0, top + m.felt, 0, top + m.felt + m.length * 0.14);
+    shade.addColorStop(0, 'rgba(0,0,0,0.38)');
+    shade.addColorStop(1, 'rgba(0,0,0,0)');
+    pen.fillStyle = shade;
+    pen.fillRect(0, top + m.felt, width, m.length * 0.14);
+    pen.fillStyle = felt;
+    pen.fillRect(0, top, width, m.felt);
+    pen.fillStyle = 'rgba(255,255,255,0.12)';
+    pen.fillRect(0, top + m.felt - 1, width, 1);
+  }
+
+  function drawUnlitWhites(pen, layout, width, height, body) {
+    let m = metrics(height);
+    pen.fillStyle = body;
+    pen.fillRect(0, 0, width, height);
+    layout.keys.forEach(function (key) {
+      if (!key.black) drawWhite(pen, key, m.felt, m, null, body);
+    });
+  }
+
+  /** Every key of `layout`, `width` × `height` from `top`; `lit` is a colour per pressed pitch. */
+  function paintKeys(pen, layout, top, width, height, lit, colours, whites) {
+    let m = metrics(height);
+    let keyTop = top + m.felt;
+    if (whites) {
+      pen.drawImage(whites, 0, top, width, height);
+    } else {
+      pen.save();
+      pen.translate(0, top);
+      drawUnlitWhites(pen, layout, width, height, colours.body);
+      pen.restore();
+    }
+    layout.keys.forEach(function (key) {
+      if (!key.black && lit[key.midi]) drawWhite(pen, key, keyTop, m, lit[key.midi], colours.body);
+    });
+    layout.keys.forEach(function (key) {
+      if (key.black) drawBlack(pen, key, keyTop, m, lit[key.midi] || null);
+    });
+    drawBack(pen, width, top, m, colours.felt);
+  }
+
+  /**
+   * A keyboard for the player's canvas. `draw(pen, layout, box, lit, colours)`: `box` is
+   * `{top, width, height, ratio}` in CSS pixels; `lit` maps a pitch to the colour pressing it;
+   * `colours` is `{body, felt}`; with `glow` set, a pressed key glows where its note meets it.
+   */
+  function createKeyboard() {
+    let cache = { key: '', canvas: null };
+
+    function whites(layout, box, colours) {
+      if (typeof document === 'undefined') return null;
+      let key = [
+        box.width,
+        box.height,
+        box.ratio,
+        layout.range.low,
+        layout.range.high,
+        colours.body,
+      ].join('|');
+      if (cache.key !== key) {
+        let canvas = cache.canvas || document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(box.width * box.ratio));
+        canvas.height = Math.max(1, Math.round(box.height * box.ratio));
+        let pen = canvas.getContext('2d');
+        pen.setTransform(box.ratio, 0, 0, box.ratio, 0, 0);
+        drawUnlitWhites(pen, layout, box.width, box.height, colours.body);
+        cache = { key: key, canvas: canvas };
+      }
+      return cache.canvas;
+    }
+
+    return {
+      draw: function (pen, layout, box, lit, colours, glow) {
+        paintKeys(
+          pen,
+          layout,
+          box.top,
+          box.width,
+          box.height,
+          lit,
+          colours,
+          whites(layout, box, colours),
+        );
+        if (!glow) return;
+        let reach = Math.min(16, box.top);
+        layout.keys.forEach(function (key) {
+          let colour = lit[key.midi];
+          if (!colour || reach <= 0) return;
+          let light = pen.createLinearGradient(0, box.top - reach, 0, box.top);
+          light.addColorStop(0, withAlpha(colour, 0));
+          light.addColorStop(1, withAlpha(colour, 0.55));
+          pen.fillStyle = light;
+          pen.fillRect(key.x, box.top - reach, key.width, reach);
+        });
+      },
+    };
+  }
+
+  /**
+   * The pitches a card shows, on two octaves: folded so the lowest note's octave is the first, and
+   * anything above the second octave is played an octave down. Returns pitches 48–71.
+   */
+  function foldToTwoOctaves(pitches) {
+    if (pitches.length === 0) return [];
+    let lowest = Math.min.apply(null, pitches);
+    let base = lowest - (((lowest % 12) + 12) % 12);
+    let out = [];
+    pitches.forEach(function (pitch) {
+      let index = pitch - base;
+      while (index > 23) index -= 12;
+      if (out.indexOf(48 + index) < 0) out.push(48 + index);
+    });
+    return out;
+  }
+
+  /** A small keyboard on its own canvas: two octaves, `pitches` pressed in `colour`. */
+  function drawMini(canvas, pitches, colour, colours, core) {
+    let width = canvas.clientWidth;
+    let height = canvas.clientHeight;
+    if (!(width > 0) || !(height > 0)) return;
+    let ratio = root.devicePixelRatio || 1;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    let pen = canvas.getContext('2d');
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    let layout = core.keyboardLayout({ low: 48, high: 71 }, width);
+    let lit = {};
+    foldToTwoOctaves(pitches).forEach(function (pitch) {
+      lit[pitch] = colour;
+    });
+    paintKeys(pen, layout, 0, width, height, lit, colours, null);
+  }
+
+  let piano = {
+    metrics: metrics,
+    mix: mix,
+    foldToTwoOctaves: foldToTwoOctaves,
+    createKeyboard: createKeyboard,
+    drawMini: drawMini,
+  };
+
+  if (typeof module === 'object' && module.exports) {
+    module.exports = piano;
+    return;
+  }
+  root.ChorderoPiano = piano;
+})(this);

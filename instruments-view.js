@@ -4,15 +4,19 @@
  *
  *   ← Songs   Way Maker — Sinach · From Jomar · Key G · 72 bpm · 12 days left
  *   ┌──────── G ─────── next D/F# ──┐   the chord now, the next, and a bar to the change
- *   │   ▮   ▮      falling notes     │   three seconds ahead, one colour per instrument
- *   │ ███ the piano, keys lit ████ │
- *   └───────────────────────────────┘
- *   [▶] 1:12 ━━━━━●━━━━━━━ 4:35
- *   ● Vocals [on] 🎹   ● Guitar [on] 🎹   …   ● Chords [off] 🎹✓
+ *   ┌───────────────────────────────┐ ┌ Now playing ─┐
+ *   │   ▮   ▮      falling notes     │ │ ● Guitar  D  │  what each chosen instrument presses
+ *   │ ███ a 3D piano, keys down ███ │ │ D3 · F#3 · A3│  now: its chord, its notes, small keys
+ *   └───────────────────────────────┘ └──────────────┘
+ *   [⏪] [▶] [⏩]             1:12 / 4:35   Speed [−] 100% [+]
+ *   ━━━━━━━━━━━━━━━━━●━━━━━━━━━━━━━━━━━━━
+ *   ● Vocals [on] 🎹 ▤   ● Guitar [on] 🎹 ▤   …   ● Chords [off] 🎹✓ ▤
  *
- * Each row has two switches: **heard** (the big one) and **shown on the piano** (🎹). A song opens
- * with every instrument heard and the chords shown, so the first thing seen is the piano playing
- * the chords; the chords' own piano is not heard until it is switched on, since the band plays them.
+ * Each row has three buttons: **heard** (the big switch), **shown on the piano** (🎹), and **in the
+ * side panel** (▤). A song opens with every instrument heard and the chords shown, so the first thing
+ * seen is the piano playing the chords; the chords' own piano is not heard until it is switched on,
+ * since the band plays them. The side panel starts closed; it sits beside the piano, never over it.
+ * Speed keeps the pitch; every song starts at 100%.
  *
  * Who may open a song is the server's to say, as everywhere on this page: the list is the rows
  * `shared_extractions` lets this person read, and opening one asks `request_shared_download` first,
@@ -23,6 +27,7 @@
 
   let core = root.ChorderoInstrumentsCore;
   let audio = root.ChorderoStemAudio;
+  let pianoKit = root.ChorderoPiano;
   let BUCKET = 'shared-stems';
   let LINK_SECONDS = 3600;
   let LIST_LIMIT = 200;
@@ -38,6 +43,8 @@
     ahead:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.5 7l5 5-5 5V7zm-6 0 5 5-5 5V7z"/></svg>',
     keys: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7.5 5v8M12 5v8M16.5 5v8M5.25 13v6M9.75 13v6M14.25 13v6M18.75 13v6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+    panel:
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM14.5 5v14M16.75 8.5h2.5M16.75 12h2.5M16.75 15.5h2.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
   };
 
   function icon(name) {
@@ -65,9 +72,8 @@
       parts: colours,
       roll: read('--roll-bg', '#1f1c17'),
       line: read('--roll-line', '#3a342c'),
-      white: read('--key-white', '#fffaf2'),
-      black: read('--key-black', '#2b2620'),
-      edge: read('--key-edge', '#b9ab98'),
+      body: read('--piano-body', '#17120e'),
+      felt: read('--felt', '#6b1d22'),
     };
   }
 
@@ -296,6 +302,10 @@
       });
       let rows = core.partsOf(stems, lead);
       let switches = core.defaultSwitches(stems, lead);
+      switches.panel = {};
+      rows.forEach(function (part) {
+        switches.panel[part] = false;
+      });
       let colours = palette();
       let motion = !reducedMotion();
 
@@ -334,6 +344,27 @@
       let empty = el('p', { class: 'stage-empty' });
       let stage = el('div', { class: 'stage' }, [canvas, empty]);
       let pen = canvas.getContext('2d');
+      let keyboard = pianoKit.createKeyboard();
+
+      // The side panel: what each chosen instrument is pressing now.
+      let cardList = el('div', { class: 'now-cards' });
+      let closePanel = el('button', {
+        type: 'button',
+        class: 'quiet round now-close',
+        'aria-label': 'Close the side panel',
+        text: '✕',
+      });
+      let panel = el(
+        'aside',
+        { class: 'now-panel', 'aria-label': 'What each instrument is playing' },
+        [
+          el('div', { class: 'now-head' }, [el('h3', { text: 'Now playing' }), closePanel]),
+          cardList,
+        ],
+      );
+      panel.hidden = true;
+      let stageRow = el('div', { class: 'stage-row' }, [stage, panel]);
+      let cards = [];
 
       // The transport.
       let playButton = el('button', { type: 'button', class: 'play', 'aria-label': 'Play' });
@@ -364,6 +395,29 @@
         'aria-label': 'Where in the song',
       });
       let dragging = false;
+      let slower = el('button', {
+        type: 'button',
+        class: 'quiet round',
+        'aria-label': 'Slower',
+        text: '−',
+      });
+      let faster = el('button', {
+        type: 'button',
+        class: 'quiet round',
+        'aria-label': 'Faster',
+        text: '+',
+      });
+      let speedValue = el('button', {
+        type: 'button',
+        class: 'quiet speed-value',
+        title: 'Back to normal speed',
+      });
+      let speed = el('div', { class: 'speed', role: 'group', 'aria-label': 'Speed' }, [
+        el('span', { class: 'speed-label', text: 'Speed' }),
+        slower,
+        speedValue,
+        faster,
+      ]);
 
       // The rows.
       let rowViews = rows.map(function (part, index) {
@@ -380,12 +434,20 @@
           'aria-label': 'Show the ' + core.LABELS[part].toLowerCase() + ' on the piano',
         });
         shown.appendChild(icon('keys'));
+        let side = el('button', {
+          type: 'button',
+          class: 'side quiet round',
+          'aria-label': 'Show the ' + core.LABELS[part].toLowerCase() + ' in the side panel',
+        });
+        side.appendChild(icon('panel'));
         let hint = el('span', { class: 'part-hint' });
         if (part === 'drums') {
-          // No notes to show, but the button keeps its place so the switches line up.
+          // No notes to show, but the buttons keep their place so the switches line up.
           shown.style.visibility = 'hidden';
+          side.style.visibility = 'hidden';
         } else if (!hasNotes) {
           shown.disabled = true;
+          side.disabled = true;
           hint.textContent = 'Not prepared';
           shown.setAttribute('title', 'This instrument’s notes were not sent from the app.');
         }
@@ -404,14 +466,20 @@
           relayout();
           paintRows();
         });
+        side.addEventListener('click', function () {
+          switches.panel[part] = !switches.panel[part];
+          paintCards();
+          paintRows();
+        });
         let item = el('li', { class: 'part', 'data-part': part }, [
           el('span', { class: 'dot' }),
           el('span', { class: 'part-name' }, [el('span', { text: core.LABELS[part] }), hint]),
           el('kbd', { text: String(index + 1), 'aria-hidden': 'true' }),
           heard,
           shown,
+          side,
         ]);
-        return { part: part, item: item, heard: heard, shown: shown };
+        return { part: part, item: item, heard: heard, shown: shown, side: side };
       });
 
       function paintRows() {
@@ -421,9 +489,64 @@
           view.heard.textContent = on ? 'On' : 'Off';
           view.item.classList.toggle('muted', !on);
           view.shown.setAttribute('aria-pressed', switches.shown[view.part] ? 'true' : 'false');
+          view.side.setAttribute('aria-pressed', switches.panel[view.part] ? 'true' : 'false');
+        });
+        // A card of an instrument switched off stays, dimmed: its notes still read, unheard.
+        cards.forEach(function (view) {
+          view.card.classList.toggle('muted', !switches.heard[view.part]);
         });
         kick();
       }
+
+      /** The side panel's cards, one per instrument chosen for it, in the rows' order. */
+      function paintCards() {
+        cards = rows
+          .filter(function (part) {
+            return switches.panel[part] && lead && lead.parts[part];
+          })
+          .map(function (part) {
+            let view = {
+              part: part,
+              chord: el('span', { class: 'now-chord' }),
+              next: el('span', { class: 'now-next' }),
+              notes: el('p', { class: 'now-notes' }),
+              keys: el('canvas', { class: 'mini-keys', 'aria-hidden': 'true' }),
+              last: null,
+            };
+            view.card = el('section', { class: 'now-card', 'data-part': part }, [
+              el('div', { class: 'now-top' }, [
+                el('h4', {}, [
+                  el('span', { class: 'dot' }),
+                  el('span', { text: core.LABELS[part] }),
+                  view.next,
+                ]),
+                view.chord,
+              ]),
+              view.notes,
+              view.keys,
+            ]);
+            return view;
+          });
+        cardList.replaceChildren.apply(
+          cardList,
+          cards.map(function (view) {
+            return view.card;
+          }),
+        );
+        let open = cards.length > 0;
+        panel.hidden = !open;
+        stageRow.classList.toggle('with-panel', open);
+        // The piano is narrower or wider now.
+        relayout();
+      }
+
+      closePanel.addEventListener('click', function () {
+        rows.forEach(function (part) {
+          switches.panel[part] = false;
+        });
+        paintCards();
+        paintRows();
+      });
 
       let allOn = el('button', {
         type: 'button',
@@ -443,8 +566,15 @@
         body,
         [
           strip,
-          stage,
-          el('div', { class: 'transport' }, [backButton, playButton, aheadButton, clock, seekBar]),
+          stageRow,
+          el('div', { class: 'transport' }, [
+            backButton,
+            playButton,
+            aheadButton,
+            clock,
+            speed,
+            seekBar,
+          ]),
           el(
             'ul',
             { class: 'parts' },
@@ -457,7 +587,7 @@
             el('p', {
               class: 'facts keys-hint',
               text:
-                'Space plays or pauses · ← → move 5 seconds · 1–' +
+                'Space plays or pauses · ← → move 5 seconds · − + change the speed · 1–' +
                 rows.length +
                 ' switch the rows',
             }),
@@ -483,13 +613,6 @@
         let width = stage.clientWidth;
         if (width <= 0) return;
         let ratio = root.devicePixelRatio || 1;
-        size.width = width;
-        size.roll = motion ? Math.round(Math.max(120, Math.min(260, width * 0.32))) : 0;
-        size.keys = Math.round(Math.max(64, Math.min(110, width * 0.12)));
-        canvas.width = Math.round(width * ratio);
-        canvas.height = Math.round((size.roll + size.keys) * ratio);
-        canvas.style.height = size.roll + size.keys + 'px';
-        pen.setTransform(ratio, 0, 0, ratio, 0, 0);
         let pitches = [];
         shownParts().forEach(function (part) {
           lead.parts[part].notes.forEach(function (note) {
@@ -497,6 +620,22 @@
           });
         });
         layout = core.keyboardLayout(core.fitRange(pitches, width, 3, 14), width);
+        size.width = width;
+        size.roll = motion ? Math.round(Math.max(120, Math.min(260, width * 0.32))) : 0;
+        // Keys about as long as a real piano's for their width, within what a screen can spare.
+        size.keys = Math.round(Math.max(84, Math.min(170, layout.whiteWidth * 3.4)));
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round((size.roll + size.keys) * ratio);
+        canvas.style.height = size.roll + size.keys + 'px';
+        pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+        // Beside the piano the panel is no taller than it; under it, as tall as its cards.
+        panel.style.maxHeight = '';
+        if (!panel.hidden && panel.offsetTop === stage.offsetTop) {
+          panel.style.maxHeight = stage.offsetHeight + 'px';
+        }
+        cards.forEach(function (view) {
+          view.last = null;
+        });
         let names = shownParts().map(function (part) {
           return core.LABELS[part];
         });
@@ -517,6 +656,7 @@
         let ms = player.time() * 1000;
         paintStrip(ms);
         paintClock(ms / 1000);
+        paintPanel(ms);
         if (!layout) return;
         let width = size.width;
         let rollHeight = size.roll;
@@ -557,21 +697,43 @@
             if (!lit[at]) lit[at] = colours.parts[part];
           });
         });
-        let top = rollHeight;
-        layout.keys.forEach(function (key) {
-          if (key.black) return;
-          pen.fillStyle = lit[key.midi] || colours.white;
-          pen.fillRect(key.x, top, key.width, keysHeight);
-          pen.fillStyle = colours.edge;
-          pen.fillRect(key.x, top, 1, keysHeight);
+        keyboard.draw(
+          pen,
+          layout,
+          { top: rollHeight, width: width, height: keysHeight, ratio: root.devicePixelRatio || 1 },
+          lit,
+          colours,
+          motion && rollHeight > 0,
+        );
+      }
+
+      /** Each card: the chord its instrument's notes make now, the notes, and the keys pressed. */
+      function paintPanel(ms) {
+        cards.forEach(function (view) {
+          let now = core.playingAt(lead.parts[view.part], ms);
+          let chord = now.chord;
+          let next = '';
+          if (view.part === 'chords' && lead.chords.length > 0) {
+            let timeline = core.chordNow(lead.chords, ms);
+            chord = timeline.now ? timeline.now.name : null;
+            next = timeline.next ? 'next ' + timeline.next.name : '';
+          }
+          // One note alone (a voice, a bass line) is shown as the note.
+          if (chord === null && now.pitches.length === 1) chord = core.noteName(now.pitches[0]);
+          let key = (chord || '') + '|' + next + '|' + now.pitches.join(',');
+          if (key === view.last) return;
+          view.last = key;
+          view.chord.textContent = chord || '–';
+          view.next.textContent = next;
+          // One note is already the big name; none is said once.
+          view.notes.textContent =
+            now.pitches.length === 0
+              ? 'Not playing'
+              : now.pitches.length === 1
+                ? ''
+                : now.pitches.map(core.noteName).join(' · ');
+          pianoKit.drawMini(view.keys, now.pitches, colours.parts[view.part], colours, core);
         });
-        layout.keys.forEach(function (key) {
-          if (!key.black) return;
-          pen.fillStyle = lit[key.midi] || colours.black;
-          pen.fillRect(key.x, top, key.width, keysHeight * 0.62);
-        });
-        pen.fillStyle = colours.edge;
-        pen.fillRect(0, top, width, 2);
       }
 
       function paintStrip(ms) {
@@ -651,6 +813,33 @@
         kick();
       }
 
+      function paintSpeed() {
+        let rate = player.rate();
+        speedValue.textContent = core.formatRate(rate);
+        speedValue.setAttribute(
+          'aria-label',
+          'Speed, ' + Math.round(rate * 100) + ' percent. Tap for normal speed.',
+        );
+        slower.disabled = rate <= core.RATE_MIN;
+        faster.disabled = rate >= core.RATE_MAX;
+      }
+
+      function setRate(rate) {
+        player.setRate(rate);
+        paintSpeed();
+        kick();
+      }
+
+      slower.addEventListener('click', function () {
+        setRate(core.stepRate(player.rate(), -1));
+      });
+      faster.addEventListener('click', function () {
+        setRate(core.stepRate(player.rate(), 1));
+      });
+      speedValue.addEventListener('click', function () {
+        setRate(1);
+      });
+
       playButton.addEventListener('click', toggle);
       backButton.addEventListener('click', function () {
         seekBy(-10);
@@ -687,6 +876,7 @@
         event.preventDefault();
         if (action.action === 'toggle') toggle();
         else if (action.action === 'seek') seekBy(action.by);
+        else if (action.action === 'rate') setRate(core.stepRate(player.rate(), action.by));
         else if (rowViews[action.row] && !rowViews[action.row].heard.disabled)
           rowViews[action.row].heard.click();
       }
@@ -707,6 +897,9 @@
       let scheme = root.matchMedia ? root.matchMedia('(prefers-color-scheme: dark)') : null;
       function onScheme() {
         colours = palette();
+        cards.forEach(function (view) {
+          view.last = null;
+        });
         kick();
       }
       if (scheme && scheme.addEventListener) scheme.addEventListener('change', onScheme);
@@ -719,6 +912,7 @@
 
       paintRows();
       paintPlay();
+      paintSpeed();
       relayout();
     }
 
