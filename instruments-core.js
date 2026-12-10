@@ -47,7 +47,18 @@
   let LOWEST = 21;
   let HIGHEST = 108;
 
-  let LIMITS = { chords: 20000, notes: 200000, nameLength: 24 };
+  let LIMITS = {
+    chords: 20000,
+    notes: 200000,
+    nameLength: 24,
+    lyricLines: 5000,
+    pieces: 300,
+    pieceLength: 400,
+    headingLength: 40,
+  };
+
+  /** The app's `LINE_LINGER_MS` (`lyricsFormat.ts`): a line stays lit this long after it ends. */
+  let LINE_LINGER_MS = 2000;
 
   /** The player's speed: half to one and a half, in steps of 5%. */
   let RATE_MIN = 0.5;
@@ -145,6 +156,95 @@
    * The lead as the page uses it, or null for anything that is not one. Bad entries are dropped,
    * not trusted: chords in order, each part's notes sorted by start.
    */
+  /**
+   * The words with the chords over them (`webLead.ts`'s `lyrics`): sections, each with its heading,
+   * and every line once more in one list, in time order, for finding the one being sung.
+   */
+  function readLyrics(raw) {
+    let sections = [];
+    let lines = [];
+    (Array.isArray(raw) ? raw : []).forEach(function (entry) {
+      if (lines.length >= LIMITS.lyricLines || !Array.isArray(entry)) return;
+      let heading =
+        typeof entry[0] === 'string' && entry[0].trim() !== ''
+          ? entry[0].trim().slice(0, LIMITS.headingLength)
+          : null;
+      let section = { heading: heading, lines: [] };
+      (Array.isArray(entry[1]) ? entry[1] : []).forEach(function (line) {
+        if (lines.length >= LIMITS.lyricLines || !Array.isArray(line)) return;
+        let start = line[0];
+        let end = line[1];
+        if (!isNumber(start) || !isNumber(end) || start < 0 || end < start) return;
+        // Lines out of time order would lose the one being sung: one that goes back is left out.
+        let before = lines[lines.length - 1];
+        if (before && start < before.start) return;
+        let pieces = [];
+        (Array.isArray(line[3]) ? line[3] : []).forEach(function (piece) {
+          if (pieces.length >= LIMITS.pieces || !Array.isArray(piece)) return;
+          let text = typeof piece[0] === 'string' ? piece[0].slice(0, LIMITS.pieceLength) : '';
+          let chord = typeof piece[1] === 'string' ? piece[1].trim() : '';
+          if (chord.length > LIMITS.nameLength) chord = '';
+          if (text === '' && chord === '') return;
+          pieces.push({ text: text, chord: chord === '' ? null : chord });
+        });
+        if (pieces.length === 0) return;
+        let item = {
+          start: start,
+          end: end,
+          chords: line[2] === 'c',
+          pieces: pieces,
+          index: lines.length,
+        };
+        section.lines.push(item);
+        lines.push(item);
+      });
+      if (section.lines.length > 0) sections.push(section);
+    });
+    return { sections: sections, lines: lines };
+  }
+
+  /** The words of a line, as one text: what a screen reader says. */
+  function lineWords(line) {
+    if (line.chords) {
+      return line.pieces
+        .map(function (piece) {
+          return piece.chord || piece.text;
+        })
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+    return line.pieces
+      .map(function (piece) {
+        return piece.text;
+      })
+      .join('')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  /**
+   * The line being sung at `ms`, or -1 before the first and in a long gap between lines: the app's
+   * `lineIndexAt` (`lyricsFormat.ts`), a binary search, as it runs on every frame.
+   */
+  function lineIndexAt(lines, ms) {
+    let low = 0;
+    let high = lines.length - 1;
+    let found = -1;
+    while (low <= high) {
+      let mid = (low + high) >> 1;
+      if (lines[mid].start <= ms) {
+        found = mid;
+        low = mid + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+    let hit = lines[found];
+    if (hit === undefined || ms >= hit.end + LINE_LINGER_MS) return -1;
+    return found;
+  }
+
   function readLead(raw) {
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw) || raw.v !== 1) return null;
     let chords = [];
@@ -173,7 +273,14 @@
     let durationMs = isNumber(raw.durationMs) && raw.durationMs > 0 ? raw.durationMs : 0;
     let key = typeof raw.key === 'string' && raw.key.trim() !== '' ? raw.key.trim() : null;
     let bpm = isNumber(raw.bpm) && raw.bpm > 0 ? Math.round(raw.bpm) : null;
-    return { durationMs: durationMs, key: key, bpm: bpm, chords: chords, parts: parts };
+    return {
+      durationMs: durationMs,
+      key: key,
+      bpm: bpm,
+      chords: chords,
+      parts: parts,
+      lyrics: readLyrics(raw.lyrics),
+    };
   }
 
   /** The index of the first note that starts at or after `ms`: a binary search. */
@@ -728,6 +835,7 @@
     if (key === 'ArrowRight') return { action: 'seek', by: 5 };
     if (key === '-' || key === '_') return { action: 'rate', by: -1 };
     if (key === '=' || key === '+') return { action: 'rate', by: 1 };
+    if (key === 'l' || key === 'L') return { action: 'lyrics' };
     if (/^[1-7]$/.test(key)) return { action: 'switch', row: Number(key) - 1 };
     return null;
   }
@@ -756,6 +864,10 @@
     stepRate: stepRate,
     formatRate: formatRate,
     readLead: readLead,
+    readLyrics: readLyrics,
+    lineWords: lineWords,
+    lineIndexAt: lineIndexAt,
+    LINE_LINGER_MS: LINE_LINGER_MS,
     noteList: noteList,
     notesBetween: notesBetween,
     soundingAt: soundingAt,

@@ -3,20 +3,27 @@
  * for one of them — each instrument switched on and off, and a piano that plays the song's chords.
  *
  *   ← Songs   Way Maker — Sinach · From Jomar · Key G · 72 bpm · 12 days left
- *   ┌──────── G ─────── next D/F# ──┐   the chord now, the next, and a bar to the change
- *   ┌───────────────────────────────┐ ┌ Now playing ─┐
- *   │   ▮   ▮      falling notes     │ │ ● Guitar  D  │  what each chosen instrument presses
- *   │ ███ a 3D piano, keys down ███ │ │ D3 · F#3 · A3│  now: its chord, its notes, small keys
- *   └───────────────────────────────┘ └──────────────┘
- *   [⏪] [▶] [⏩]             1:12 / 4:35   Speed [−] 100% [+]
- *   ━━━━━━━━━━━━━━━━━●━━━━━━━━━━━━━━━━━━━
- *   ● Vocals [on] 🎹 ▤   ● Guitar [on] 🎹 ▤   …   ● Chords [off] 🎹✓ ▤
+ *   ┌──────── G ─────── next D/F# ─────────────────────┐  ┌ Lyrics ─────── ✕ ┐
+ *   ┌───────────────────────────────┐ ┌ Now playing ─┐  │ INTRO            │
+ *   │   ▮   ▮      falling notes     │ │ ● Guitar  D  │  │ | G |            │
+ *   │ ███ a 3D piano, keys down ███ │ │ D3 · F#3 · A3│  │ G        D/F#    │
+ *   └───────────────────────────────┘ └──────────────┘  │▌Morning light…   │
+ *   [⏪] [▶] [⏩]      1:12 / 4:35   Speed [−] 100% [+]   │ Em         C     │
+ *   ━━━━━━━━━━━━━━━━━●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  │ Every breath…    │
+ *   ● Vocals [on] 🎹 ▤   ● Guitar [on] 🎹 ▤   …          │   as tall as the │
+ *   [All instruments on] [Lyrics]                         │   whole player   │
+ *                                                         └──────────────────┘
  *
  * Each row has three buttons: **heard** (the big switch), **shown on the piano** (🎹), and **in the
  * side panel** (▤). A song opens with every instrument heard and the chords shown, so the first thing
  * seen is the piano playing the chords; the chords' own piano is not heard until it is switched on,
  * since the band plays them. The side panel starts closed; it sits beside the piano, never over it.
  * Speed keeps the pitch; every song starts at 100%.
+ *
+ * **The words** have a column of their own on the right, as tall as the player (under the piano on a
+ * narrow screen), open from the start when the app sent them; Lyrics, L or its ✕ show and hide it.
+ * They follow the song as the app's Chords + Lyrics does: a line tapped plays from it, and a scroll
+ * by hand holds the following for a few seconds.
  *
  * Who may open a song is the server's to say, as everywhere on this page: the list is the rows
  * `shared_extractions` lets this person read, and opening one asks `request_shared_download` first,
@@ -34,6 +41,9 @@
   let COLUMNS =
     'id, title, artist, uploader_name, duration_sec, stems, total_bytes, status, expires_at, uploaded_at';
   let LEAD_EMBED = ', lead:shared_extraction_leads(note_stems, has_chords)';
+  /** After a scroll by hand, the words stop following the song this long (the app's `FOLLOW_PAUSE_MS`). */
+  let FOLLOW_PAUSE_MS = 4000;
+  let NO_LYRICS = { sections: [], lines: [] };
 
   let ICONS = {
     play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>',
@@ -306,6 +316,10 @@
       rows.forEach(function (part) {
         switches.panel[part] = false;
       });
+      let lyrics = (lead && lead.lyrics) || NO_LYRICS;
+      let hasLyrics = lyrics.lines.length > 0;
+      // The words, when the app sent them, are open from the start: they are what the team reads.
+      switches.lyrics = hasLyrics;
       let colours = palette();
       let motion = !reducedMotion();
 
@@ -365,6 +379,75 @@
       panel.hidden = true;
       let stageRow = el('div', { class: 'stage-row' }, [stage, panel]);
       let cards = [];
+
+      // The words, with the chords over them: one button a line, to play from it.
+      let lyricList = el('ol', { class: 'lyric-lines' });
+      let lyricViews = [];
+      lyrics.sections.forEach(function (section) {
+        if (section.heading) {
+          lyricList.appendChild(el('li', { class: 'lyric-heading', text: section.heading }));
+        }
+        section.lines.forEach(function (line) {
+          let button = el('button', {
+            type: 'button',
+            class: line.chords ? 'lyric-line chords' : 'lyric-line',
+            'aria-label':
+              'Play from ' + core.formatTime(line.start / 1000) + ': ' + core.lineWords(line),
+          });
+          line.pieces.forEach(function (piece) {
+            if (line.chords) {
+              button.appendChild(
+                el('span', {
+                  class: piece.chord ? 'bar-chord' : 'bar',
+                  text: piece.chord || piece.text.trim(),
+                }),
+              );
+            } else if (piece.chord) {
+              // The chord over the word it changes on; an empty word still keeps the line.
+              button.appendChild(
+                el('span', { class: 'piece' }, [
+                  el('span', { class: 'piece-chord', text: piece.chord }),
+                  el('span', { class: 'piece-text', text: piece.text || '\u200b' }),
+                ]),
+              );
+            } else {
+              button.appendChild(document.createTextNode(piece.text));
+            }
+          });
+          button.addEventListener('click', function () {
+            follow.pausedUntil = 0;
+            player.seek(line.start / 1000).then(function () {
+              paintPlay();
+              kick();
+            });
+          });
+          lyricList.appendChild(el('li', {}, [button]));
+          lyricViews.push(button);
+        });
+      });
+      let closeLyrics = el('button', {
+        type: 'button',
+        class: 'quiet round now-close',
+        'aria-label': 'Close the lyrics',
+        text: '✕',
+      });
+      let lyricsPane = el('aside', { class: 'lyrics-pane', 'aria-label': 'Lyrics' }, [
+        el('div', { class: 'lyrics-box' }, [
+          el('div', { class: 'now-head' }, [el('h3', { text: 'Lyrics' }), closeLyrics]),
+          lyricList,
+        ]),
+      ]);
+      lyricsPane.hidden = true;
+      let follow = { line: -2, pausedUntil: 0 };
+      ['wheel', 'touchmove'].forEach(function (type) {
+        lyricList.addEventListener(
+          type,
+          function () {
+            follow.pausedUntil = Date.now() + FOLLOW_PAUSE_MS;
+          },
+          { passive: true },
+        );
+      });
 
       // The transport.
       let playButton = el('button', { type: 'button', class: 'play', 'aria-label': 'Play' });
@@ -540,6 +623,19 @@
         relayout();
       }
 
+      /** The words' column: open or closed, and the page as wide as it needs to be for it. */
+      function paintLyricsPane() {
+        let open = hasLyrics && switches.lyrics;
+        lyricsPane.hidden = !open;
+        body.classList.toggle('with-lyrics', open);
+        document.body.classList.toggle('lyrics-open', open);
+        if (lyricsButton) lyricsButton.setAttribute('aria-pressed', open ? 'true' : 'false');
+        // Lit again, and brought into view, once the words are back.
+        clearLine();
+        // The piano is narrower or wider now.
+        relayout();
+      }
+
       closePanel.addEventListener('click', function () {
         rows.forEach(function (part) {
           switches.panel[part] = false;
@@ -547,6 +643,24 @@
         paintCards();
         paintRows();
       });
+
+      function toggleLyrics() {
+        if (!hasLyrics) return;
+        switches.lyrics = !switches.lyrics;
+        paintLyricsPane();
+      }
+      closeLyrics.addEventListener('click', toggleLyrics);
+
+      let lyricsButton = hasLyrics
+        ? el('button', {
+            type: 'button',
+            class: 'quiet lyrics-toggle',
+            text: 'Lyrics',
+            'aria-pressed': 'false',
+            title: 'Show or hide the words',
+            onclick: toggleLyrics,
+          })
+        : null;
 
       let allOn = el('button', {
         type: 'button',
@@ -562,8 +676,9 @@
         },
       });
 
-      body.replaceChildren.apply(
-        body,
+      let main = el(
+        'div',
+        { class: 'player-main' },
         [
           strip,
           stageRow,
@@ -583,17 +698,19 @@
             }),
           ),
           el('div', { class: 'player-foot' }, [
-            allOn,
+            el('div', { class: 'foot-buttons' }, [allOn, lyricsButton]),
             el('p', {
               class: 'facts keys-hint',
               text:
                 'Space plays or pauses · ← → move 5 seconds · − + change the speed · 1–' +
                 rows.length +
-                ' switch the rows',
+                ' switch the rows' +
+                (hasLyrics ? ' · L shows the lyrics' : ''),
             }),
           ]),
         ].filter(Boolean),
       );
+      body.replaceChildren(main, lyricsPane);
 
       // --- drawing --------------------------------------------------------------------------
 
@@ -633,6 +750,7 @@
         if (!panel.hidden && panel.offsetTop === stage.offsetTop) {
           panel.style.maxHeight = stage.offsetHeight + 'px';
         }
+        clearLine();
         cards.forEach(function (view) {
           view.last = null;
         });
@@ -657,6 +775,7 @@
         paintStrip(ms);
         paintClock(ms / 1000);
         paintPanel(ms);
+        paintLyrics(ms);
         if (!layout) return;
         let width = size.width;
         let rollHeight = size.roll;
@@ -734,6 +853,41 @@
                 : now.pitches.map(core.noteName).join(' · ');
           pianoKit.drawMini(view.keys, now.pitches, colours.parts[view.part], colours, core);
         });
+      }
+
+      /** The line being sung, lit, and kept a third of the way down while the song is followed. */
+      function paintLyrics(ms) {
+        if (!hasLyrics || !switches.lyrics) return;
+        let index = core.lineIndexAt(lyrics.lines, ms);
+        if (index === follow.line) return;
+        let before = lyricViews[follow.line];
+        if (before) {
+          before.classList.remove('now');
+          before.removeAttribute('aria-current');
+        }
+        follow.line = index;
+        let view = lyricViews[index];
+        if (!view) return;
+        view.classList.add('now');
+        view.setAttribute('aria-current', 'true');
+        if (Date.now() < follow.pausedUntil) return;
+        // The list scrolls inside its box, never the page.
+        let top = Math.max(0, view.offsetTop - lyricList.clientHeight / 3);
+        if (lyricList.scrollTo) {
+          lyricList.scrollTo({ top: top, behavior: motion ? 'smooth' : 'auto' });
+        } else {
+          lyricList.scrollTop = top;
+        }
+      }
+
+      /** Forget the line lit, so the next frame lights it again and brings it into view. */
+      function clearLine() {
+        let before = lyricViews[follow.line];
+        if (before) {
+          before.classList.remove('now');
+          before.removeAttribute('aria-current');
+        }
+        follow.line = -2;
       }
 
       function paintStrip(ms) {
@@ -877,6 +1031,7 @@
         if (action.action === 'toggle') toggle();
         else if (action.action === 'seek') seekBy(action.by);
         else if (action.action === 'rate') setRate(core.stepRate(player.rate(), action.by));
+        else if (action.action === 'lyrics') toggleLyrics();
         else if (rowViews[action.row] && !rowViews[action.row].heard.disabled)
           rowViews[action.row].heard.click();
       }
@@ -904,6 +1059,7 @@
       }
       if (scheme && scheme.addEventListener) scheme.addEventListener('change', onScheme);
       teardown.push(function () {
+        document.body.classList.remove('lyrics-open');
         root.removeEventListener('resize', onResize);
         if (scheme && scheme.removeEventListener) scheme.removeEventListener('change', onScheme);
         if (frame !== null) cancelAnimationFrame(frame);
@@ -913,7 +1069,8 @@
       paintRows();
       paintPlay();
       paintSpeed();
-      relayout();
+      // Lays the piano out too, beside the words when they are open.
+      paintLyricsPane();
     }
 
     return function () {
