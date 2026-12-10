@@ -11,6 +11,11 @@
  *
  * It never signs anyone else out: a teammate's phone stays signed in while they use this page.
  *
+ * Two tabs once signed in: **Playlists**, the shared recordings, for everyone on the list; and
+ * **Instruments**, songs separated into instruments in the app (`instruments-view.js`), for those who
+ * may use shared instruments (an admin, or ticked for the Downloader and Extraction). The tab is in
+ * the address (`#instruments`, `#instruments/<song>`), so Back and a shared link work.
+ *
  * The pure helpers at the top are exported for the app's jest tests (`tests/unit/web/praise.test.ts`).
  */
 (function (root) {
@@ -186,7 +191,9 @@
     },
   });
 
-  let state = { email: '', signedOutNotice: false };
+  let instruments = root.ChorderoInstruments || null;
+  let instrumentsCore = root.ChorderoInstrumentsCore || null;
+  let state = { email: '', signedOutNotice: false, user: null, access: null, leave: null };
 
   function el(tag, attrs, children) {
     let node = document.createElement(tag);
@@ -294,7 +301,7 @@
                 message.textContent = 'That code is not right, or it has expired. Try again.';
                 return;
               }
-              showFolder();
+              showSignedIn();
             });
         },
       },
@@ -433,16 +440,83 @@
     return details;
   }
 
-  function showFolder() {
-    show([el('p', { class: 'note', text: 'Loading the recordings…' })]);
-    Promise.all([
-      client.auth.getUser(),
-      client.rpc('my_access'),
-      client.from('shared_playlists').select(COLUMNS),
-    ]).then(function (answers) {
+  /** Who is signed in, and Sign out: above both tabs. */
+  function whoHeader() {
+    return el('div', { class: 'who' }, [
+      el('span', { text: 'Signed in as ' + ((state.user && state.user.email) || '') }),
+      el('button', {
+        type: 'button',
+        class: 'quiet',
+        text: 'Sign out',
+        onclick: function () {
+          // This browser only: a teammate's phone stays signed in.
+          leaveTab();
+          state.user = null;
+          client.auth.signOut({ scope: 'local' }).then(function () {
+            showEmail();
+          });
+        },
+      }),
+    ]);
+  }
+
+  function tabBar(current) {
+    function tab(id, label, hash) {
+      let active = id === current;
+      return el('a', {
+        class: 'tab' + (active ? ' active' : ''),
+        href: hash,
+        role: 'tab',
+        'aria-selected': active ? 'true' : 'false',
+        text: label,
+      });
+    }
+    return el('nav', { class: 'tabs', role: 'tablist', 'aria-label': 'What to show' }, [
+      tab('playlists', 'Playlists', '#playlists'),
+      tab('instruments', 'Instruments', '#instruments'),
+    ]);
+  }
+
+  function mayUseInstruments() {
+    return (
+      instruments !== null &&
+      instrumentsCore !== null &&
+      instrumentsCore.canUseInstruments(state.access)
+    );
+  }
+
+  /** Leaves the open tab: stops its player and gives the page its usual width back. */
+  function leaveTab() {
+    if (state.leave) state.leave();
+    state.leave = null;
+    document.body.classList.remove('wide');
+  }
+
+  /** The signed-in page for the address: the header, the tabs (when there are two), the tab. */
+  function render() {
+    leaveTab();
+    let route = instrumentsCore
+      ? instrumentsCore.parseRoute(location.hash)
+      : { tab: 'playlists', id: null };
+    let allowed = mayUseInstruments();
+    if (route.tab === 'instruments' && !allowed) route = { tab: 'playlists', id: null };
+    let body = el('div', { class: 'tab-body' });
+    // The player needs room for the piano: the header, the page and the footer widen together.
+    document.body.classList.toggle('wide', route.tab === 'instruments' && route.id !== null);
+    show([whoHeader(), allowed ? tabBar(route.tab) : null, body].filter(Boolean));
+    if (route.tab === 'instruments') {
+      state.leave = instruments.show(body, { client: client, el: el }, route.id);
+    } else {
+      showPlaylists(body);
+    }
+  }
+
+  /** Sign-in done, or a session kept: check this email may be here, then draw the page. */
+  function showSignedIn() {
+    show([el('p', { class: 'note', text: 'Loading…' })]);
+    Promise.all([client.auth.getUser(), client.rpc('my_access')]).then(function (answers) {
       let user = answers[0].data && answers[0].data.user;
       let problem = answers[1].error ? null : accessProblem(answers[1].data);
-      let listed = answers[2];
       if (!user || problem === 'signed-out') {
         showEmail('You were signed out. Sign in again.');
         return;
@@ -458,59 +532,62 @@
         });
         return;
       }
-      let header = el('div', { class: 'who' }, [
-        el('span', { text: 'Signed in as ' + (user.email || '') }),
-        el('button', {
-          type: 'button',
-          class: 'quiet',
-          text: 'Sign out',
-          onclick: function () {
-            // This browser only: a teammate's phone stays signed in.
-            client.auth.signOut({ scope: 'local' }).then(function () {
-              showEmail();
-            });
-          },
-        }),
-      ]);
-      if (listed.error) {
-        show([
-          header,
-          el('p', {
-            class: 'note',
-            text: 'The recordings could not be loaded. Reload the page to try again.',
-          }),
-        ]);
-        return;
-      }
-      let dates = liveDates(listed.data, Date.now());
-      if (dates.length === 0) {
-        show([
-          header,
-          el('p', {
-            class: 'note',
-            text: 'Nothing is shared right now. When a Sunday’s praise and worship is shared, it appears here.',
-          }),
-        ]);
-        return;
-      }
-      show(
-        [header].concat(
-          dates.map(function (date, index) {
-            return dateCard(date, index === 0);
-          }),
-        ),
-      );
+      state.user = user;
+      state.access = answers[1].error ? null : answers[1].data;
+      render();
     });
   }
 
+  /** The Playlists tab: each Sunday's recordings. */
+  function showPlaylists(body) {
+    body.replaceChildren(el('p', { class: 'note', text: 'Loading the recordings…' }));
+    client
+      .from('shared_playlists')
+      .select(COLUMNS)
+      .then(function (listed) {
+        if (listed.error) {
+          body.replaceChildren(
+            el('p', {
+              class: 'note',
+              text: 'The recordings could not be loaded. Reload the page to try again.',
+            }),
+          );
+          return;
+        }
+        let dates = liveDates(listed.data, Date.now());
+        if (dates.length === 0) {
+          body.replaceChildren(
+            el('p', {
+              class: 'note',
+              text: 'Nothing is shared right now. When a Sunday’s praise and worship is shared, it appears here.',
+            }),
+          );
+          return;
+        }
+        body.replaceChildren.apply(
+          body,
+          dates.map(function (date, index) {
+            return dateCard(date, index === 0);
+          }),
+        );
+      });
+  }
+
+  root.addEventListener('hashchange', function () {
+    if (state.user) render();
+  });
+
   client.auth.onAuthStateChange(function (event) {
-    if (event === 'SIGNED_OUT' && state.signedOutNotice)
+    if (event === 'SIGNED_OUT' && state.signedOutNotice) {
+      leaveTab();
+      state.user = null;
       showEmail('You were signed out. Sign in again.');
+    }
   });
 
   client.auth.getSession().then(function (result) {
     state.signedOutNotice = true;
-    if (result.data && result.data.session) showFolder();
+    if (result.data && result.data.session) showSignedIn();
     else showEmail();
   });
 })(this);

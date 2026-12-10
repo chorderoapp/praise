@@ -9,6 +9,20 @@
   --accent-soft: #f3dfc4;
   --accent-ink: #6b3a06;
   --danger: #b3261e;
+
+  /* The Instruments tab: one colour per instrument, the piano's keys and the falling notes' lane. */
+  --part-vocals: #c2416b;
+  --part-guitar: #c8551e;
+  --part-bass: #1f8a7a;
+  --part-piano: #2f6fd0;
+  --part-drums: #7b6f63;
+  --part-other: #7a52c7;
+  --part-chords: #a87800;
+  --roll-bg: #efe5d4;
+  --roll-line: #e0d3bf;
+  --key-white: #fffdf8;
+  --key-black: #2b2620;
+  --key-edge: #b9ab98;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -22,6 +36,19 @@
     --accent-soft: #3d2c16;
     --accent-ink: #f6d2a3;
     --danger: #f2b8b5;
+
+    --part-vocals: #ef7fa1;
+    --part-guitar: #f08a5a;
+    --part-bass: #4fc7b3;
+    --part-piano: #7aa8f5;
+    --part-drums: #a89c8e;
+    --part-other: #b393f0;
+    --part-chords: #f2c14e;
+    --roll-bg: #1a1713;
+    --roll-line: #2c2721;
+    --key-white: #d9d0c2;
+    --key-black: #15130f;
+    --key-edge: #6b6157;
   }
 }
 
@@ -224,4 +251,422 @@ button:disabled {
 .foot {
   padding-bottom: 32px;
   font-size: 14px;
+}
+
+/* --- Tabs ------------------------------------------------------------------------------------ */
+
+.wide .top,
+.wide main,
+.wide .foot {
+  max-width: 960px;
+}
+
+/* Buttons set their own display, which would otherwise win over the hidden attribute. */
+[hidden] {
+  display: none !important;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  width: fit-content;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  color: var(--ink-soft);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.tab.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.tab-body {
+  display: grid;
+  gap: 12px;
+}
+
+/* --- Instruments: the list -------------------------------------------------------------------- */
+
+[data-part='vocals'] {
+  --c: var(--part-vocals);
+}
+[data-part='guitar'] {
+  --c: var(--part-guitar);
+}
+[data-part='bass'] {
+  --c: var(--part-bass);
+}
+[data-part='piano'] {
+  --c: var(--part-piano);
+}
+[data-part='drums'] {
+  --c: var(--part-drums);
+}
+[data-part='other'] {
+  --c: var(--part-other);
+}
+[data-part='chords'] {
+  --c: var(--part-chords);
+}
+
+.intro p {
+  margin: 0;
+}
+
+.songs {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.song {
+  gap: 4px;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 120ms ease;
+}
+
+.song:hover,
+.song:focus-visible {
+  border-color: var(--accent);
+}
+
+.song-title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.chip[data-part]::before,
+.dot {
+  content: '';
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--c, var(--accent));
+}
+
+.chip.badge {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+/* --- Instruments: one song -------------------------------------------------------------------- */
+
+.back {
+  width: fit-content;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.song-head h2 {
+  font-size: 24px;
+}
+
+.song-head .facts {
+  margin: 0;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.player-body {
+  display: grid;
+  gap: 14px;
+}
+
+.loading {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.loading li {
+  display: grid;
+  grid-template-columns: auto 72px 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.loading progress {
+  width: 100%;
+  accent-color: var(--c);
+}
+
+.chord-strip {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 10px 18px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.chord-now {
+  min-width: 3ch;
+  font-size: 40px;
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--part-chords);
+}
+
+.chord-after {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  color: var(--ink-soft);
+  font-size: 18px;
+}
+
+.chord-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.chord-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--part-chords);
+}
+
+.stage {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--roll-bg);
+}
+
+.piano {
+  display: block;
+  width: 100%;
+}
+
+.stage-empty {
+  position: absolute;
+  inset: 0 16px auto;
+  margin: 16px 0 0;
+  color: var(--ink-soft);
+  text-align: center;
+  pointer-events: none;
+}
+
+.stage-empty:empty {
+  display: none;
+}
+
+.transport {
+  display: grid;
+  grid-template-columns: auto auto auto 1fr;
+  align-items: center;
+  gap: 10px;
+}
+
+.transport .seek {
+  grid-column: 1 / -1;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--accent);
+}
+
+.clock {
+  justify-self: end;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.icon {
+  display: inline-flex;
+}
+
+.icon svg {
+  width: 22px;
+  height: 22px;
+  fill: currentColor;
+}
+
+.round {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  padding: 0;
+}
+
+.play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.play .icon svg {
+  width: 28px;
+  height: 28px;
+}
+
+.parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.part {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.part-name {
+  display: grid;
+  font-weight: 600;
+  transition: opacity 120ms ease;
+}
+
+.part.muted .part-name {
+  opacity: 0.5;
+}
+
+.part-hint {
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.part-hint:empty {
+  display: none;
+}
+
+.part kbd {
+  min-width: 22px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--ink-soft);
+  font:
+    12px/1.4 ui-monospace,
+    monospace;
+  text-align: center;
+}
+
+.switch {
+  min-width: 64px;
+  border: 1.5px solid var(--c);
+  background: transparent;
+  color: var(--ink);
+}
+
+.switch[aria-checked='true'] {
+  background: var(--c);
+  color: var(--surface);
+}
+
+.show[aria-pressed='true'] {
+  border-color: var(--c);
+  background: var(--c);
+  color: var(--surface);
+}
+
+.show:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.player-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.keys-hint {
+  margin: 0;
+  font-size: 13px;
+}
+
+@media (max-width: 560px) {
+  .chord-now {
+    font-size: 32px;
+  }
+
+  .part kbd,
+  .keys-hint {
+    display: none;
+  }
+
+  .part {
+    grid-template-columns: auto 1fr auto auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .song,
+  .part-name {
+    transition: none;
+  }
 }
