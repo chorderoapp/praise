@@ -12,6 +12,10 @@
  *
  * Fast enough for every frame: the unlit white keys are drawn once per size into an offscreen
  * canvas; a frame copies them, draws the pressed white keys over, then the black keys and the felt.
+ *
+ * Over the keys, the notes to come fall onto them (`drawFallingNote`): rounded bars in the
+ * instrument's colour, each with its note's name, so the next key to press is read before it comes.
+ * Every C says which one it is (C3, C4 — middle C is C4, as in the app).
  */
 (function (root) {
   'use strict';
@@ -91,6 +95,96 @@
     pen.quadraticCurveTo(x, y + h, x, y + h - radius);
     pen.closePath();
     pen.fill();
+  }
+
+  /** A key's name without its octave: "F#" for 66. Sharps, as the app's default spelling. */
+  let NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  function letterOf(midi) {
+    return NAMES[((midi % 12) + 12) % 12];
+  }
+
+  /** A rectangle with every corner rounded, as a path. */
+  function roundedPath(pen, x, y, w, h, r) {
+    let radius = Math.max(0, Math.min(r, w / 2, h / 2));
+    pen.beginPath();
+    pen.moveTo(x + radius, y);
+    pen.lineTo(x + w - radius, y);
+    pen.quadraticCurveTo(x + w, y, x + w, y + radius);
+    pen.lineTo(x + w, y + h - radius);
+    pen.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    pen.lineTo(x + radius, y + h);
+    pen.quadraticCurveTo(x, y + h, x, y + h - radius);
+    pen.lineTo(x, y + radius);
+    pen.quadraticCurveTo(x, y, x + radius, y);
+    pen.closePath();
+  }
+
+  /** The size of a falling note's name on a key `width` wide: none where it would not be read. */
+  function labelSize(width) {
+    let size = Math.round(Math.min(18, width * 0.62));
+    return size >= 8 ? size : 0;
+  }
+
+  /**
+   * One note falling onto its key: a rounded bar from `top` to `bottom` over the key, in `colour`,
+   * softer when played softly (`velocity` 0–127), with `name` ("D", "F#", spelled as chosen) at its
+   * lower end — the end that reaches the key first — when there is room. `floor` is where the keys
+   * begin: a note being played keeps its name just above them.
+   */
+  function drawFallingNote(pen, key, top, bottom, colour, velocity, name, floor) {
+    let inset = key.black ? 0.5 : 1.5;
+    let x = key.x + inset;
+    let w = Math.max(2, key.width - inset * 2);
+    let h = bottom - top;
+    if (h < 1) return;
+    pen.globalAlpha = 0.72 + 0.28 * (velocity / 127);
+    let fill = pen.createLinearGradient(x, 0, x + w, 0);
+    fill.addColorStop(0, mix(colour, '#ffffff', 0.22));
+    fill.addColorStop(0.5, colour);
+    fill.addColorStop(1, mix(colour, '#000000', 0.12));
+    pen.fillStyle = fill;
+    roundedPath(pen, x, top, w, h, Math.min(6, w / 3));
+    pen.fill();
+    pen.globalAlpha = 1;
+    pen.strokeStyle = mix(colour, '#ffffff', 0.5);
+    pen.lineWidth = 1;
+    roundedPath(pen, x + 0.5, top + 0.5, w - 1, h - 1, Math.min(6, w / 3));
+    pen.stroke();
+
+    let size = labelSize(key.width);
+    if (size === 0 || h < size + 4) return;
+    // A sharp's or a flat's name is longer: smaller, so it stays on its bar.
+    if (name.length > 1) size = Math.max(8, Math.round(size * 0.78));
+    pen.font = '700 ' + size + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'alphabetic';
+    let y = Math.min(bottom, floor) - Math.max(3, size * 0.3);
+    pen.lineJoin = 'round';
+    pen.lineWidth = Math.max(2, size * 0.2);
+    pen.strokeStyle = 'rgba(0,0,0,0.55)';
+    pen.strokeText(name, key.x + key.width / 2, y);
+    pen.fillStyle = '#ffffff';
+    pen.fillText(name, key.x + key.width / 2, y);
+  }
+
+  /** Every C's name (C3, C4…) at the front of its key, over the ivory or the colour pressing it. */
+  function drawOctaveNames(pen, layout, top, m, lit) {
+    layout.keys.forEach(function (key) {
+      if (key.black || key.midi % 12 !== 0) return;
+      let size = Math.round(Math.min(12, key.width * 0.42));
+      if (size < 7) return;
+      let pressed = Boolean(lit[key.midi]);
+      pen.font = '600 ' + size + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      pen.textAlign = 'center';
+      pen.textBaseline = 'alphabetic';
+      pen.fillStyle = pressed ? 'rgba(255,255,255,0.9)' : 'rgba(80,68,50,0.55)';
+      let lip = pressed ? m.lip * PRESSED_LIP : m.lip;
+      pen.fillText(
+        'C' + (Math.floor(key.midi / 12) - 1),
+        key.x + key.width / 2,
+        top + m.length - lip - Math.max(3, size * 0.4),
+      );
+    });
   }
 
   /** One white key, its top at `top`: ivory, or pressed and in `colour`. */
@@ -225,6 +319,7 @@
     layout.keys.forEach(function (key) {
       if (!key.black && lit[key.midi]) drawWhite(pen, key, keyTop, m, lit[key.midi], colours.body);
     });
+    drawOctaveNames(pen, layout, keyTop, m, lit);
     layout.keys.forEach(function (key) {
       if (key.black) drawBlack(pen, key, keyTop, m, lit[key.midi] || null);
     });
@@ -274,15 +369,18 @@
           whites(layout, box, colours),
         );
         if (!glow) return;
-        let reach = Math.min(16, box.top);
+        // A splash of light where a note meets its key: wider than the key, brightest at the edge.
+        let reach = Math.min(28, box.top);
         layout.keys.forEach(function (key) {
           let colour = lit[key.midi];
           if (!colour || reach <= 0) return;
+          let spread = key.width * 0.6;
           let light = pen.createLinearGradient(0, box.top - reach, 0, box.top);
           light.addColorStop(0, withAlpha(colour, 0));
-          light.addColorStop(1, withAlpha(colour, 0.55));
+          light.addColorStop(0.7, withAlpha(colour, 0.45));
+          light.addColorStop(1, 'rgba(255,255,255,0.85)');
           pen.fillStyle = light;
-          pen.fillRect(key.x, box.top - reach, key.width, reach);
+          pen.fillRect(key.x - spread / 2, box.top - reach, key.width + spread, reach);
         });
       },
     };
@@ -329,6 +427,9 @@
     foldToTwoOctaves: foldToTwoOctaves,
     createKeyboard: createKeyboard,
     drawMini: drawMini,
+    drawFallingNote: drawFallingNote,
+    letterOf: letterOf,
+    labelSize: labelSize,
   };
 
   if (typeof module === 'object' && module.exports) {

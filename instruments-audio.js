@@ -3,8 +3,8 @@
  * the song's chords played on a small piano of the page's own.
  *
  *   <audio> per stem (a blob URL: the whole file, downloaded first)
- *      └─ MediaElementSource ─ Gain (on/off, a 15 ms ramp: no click) ─┐
- *   the chords' piano: oscillators, scheduled ahead ─ Gain (on/off) ───┼─ master ─ speakers
+ *      └─ MediaElementSource ─ Gain (its volume, or 0 when off; a 15 ms ramp: no click) ─┐
+ *   the chords' piano: oscillators, scheduled ahead ─ Gain (its volume, or 0) ───────┼─ master
  *
  * **Why <audio> and not decoded buffers:** decoding six four-minute stems takes ~500 MB, which a
  * phone's browser does not survive; an <audio> element keeps its file compressed (~8 MB) and decodes
@@ -19,7 +19,8 @@
  * **Speed** (`setRate`) is every element's `playbackRate`, with its pitch kept (`preservesPitch`):
  * the clock runs at the same rate, and the piano's notes are scheduled and held that much longer.
  *
- * Without Web Audio (very old browsers) the stems are muted instead, and there is no piano.
+ * Without Web Audio (very old browsers) the elements' own volume and mute do it, and there is no
+ * piano.
  */
 (function (root) {
   'use strict';
@@ -89,12 +90,18 @@
     });
   }
 
+  /** A volume as the player takes it: a number from 0 to 1. */
+  function clampVolume(volume) {
+    let value = Number(volume);
+    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1;
+  }
+
   function createStemPlayer() {
     let AudioContextType = root.AudioContext || root.webkitAudioContext;
     let ctx = null;
     let master = null;
     let tracks = [];
-    let piano = { notes: [], gain: null, on: false, next: 0, voices: [] };
+    let piano = { notes: [], gain: null, on: false, volume: 1, next: 0, voices: [] };
     let playing = false;
     let anchor = { song: 0, ctx: 0 };
     let strikes = [];
@@ -233,6 +240,19 @@
     }
 
     /** The element plays at the player's speed, its pitch kept. */
+    /** A stem at its volume when heard, silent when not: faded, so there is no click. */
+    function level(track) {
+      let target = track.on ? track.volume : 0;
+      if (track.gain && ctx) {
+        track.gain.gain.cancelScheduledValues(ctx.currentTime);
+        track.gain.gain.setTargetAtTime(target, ctx.currentTime, RAMP_S / 3);
+      } else {
+        // Without Web Audio the element's own volume does it.
+        track.element.muted = !track.on;
+        track.element.volume = track.volume;
+      }
+    }
+
     function applyRate(element) {
       element.defaultPlaybackRate = rate;
       element.playbackRate = rate;
@@ -317,7 +337,7 @@
             source.connect(gain);
             gain.connect(master);
           }
-          return { name: part.name, element: element, gain: gain };
+          return { name: part.name, element: element, gain: gain, on: true, volume: 1 };
         });
         if (tracks[0]) {
           tracks[0].element.addEventListener('ended', function () {
@@ -413,16 +433,21 @@
       time: time,
       duration: duration,
 
-      /** Hear a stem, or not. */
+      /** Hear a stem, or not. Its volume is kept for when it is heard again. */
       setHeard: function (name, on) {
         tracks.forEach(function (track) {
           if (track.name !== name) return;
-          if (track.gain && ctx) {
-            track.gain.gain.cancelScheduledValues(ctx.currentTime);
-            track.gain.gain.setTargetAtTime(on ? 1 : 0, ctx.currentTime, RAMP_S / 3);
-          } else {
-            track.element.muted = !on;
-          }
+          track.on = Boolean(on);
+          level(track);
+        });
+      },
+
+      /** A stem's volume, 0 to 1, faded to as it plays. */
+      setVolume: function (name, volume) {
+        tracks.forEach(function (track) {
+          if (track.name !== name) return;
+          track.volume = clampVolume(volume);
+          level(track);
         });
       },
 
@@ -432,12 +457,20 @@
         seekPiano(time());
       },
 
+      /** The chords' piano's volume, 0 to 1. */
+      setPianoVolume: function (volume) {
+        piano.volume = clampVolume(volume);
+        if (!ctx || !piano.on) return;
+        piano.gain.gain.cancelScheduledValues(ctx.currentTime);
+        piano.gain.gain.setTargetAtTime(piano.volume, ctx.currentTime, RAMP_S / 3);
+      },
+
       /** Hear the chords' piano, or not. */
       setPianoHeard: function (on) {
         piano.on = on && ctx !== null;
         if (!ctx) return;
         piano.gain.gain.cancelScheduledValues(ctx.currentTime);
-        piano.gain.gain.setTargetAtTime(on ? 1 : 0, ctx.currentTime, RAMP_S / 3);
+        piano.gain.gain.setTargetAtTime(on ? piano.volume : 0, ctx.currentTime, RAMP_S / 3);
         if (on) {
           seekPiano(time());
           schedulePiano();

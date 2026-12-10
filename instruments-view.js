@@ -3,27 +3,38 @@
  * for one of them — each instrument switched on and off, and a piano that plays the song's chords.
  *
  *   ← Songs   Way Maker — Sinach · From Jomar · Key G · 72 bpm · 12 days left
- *   ┌──────── G ─────── next D/F# ─────────────────────┐  ┌ Lyrics ─────── ✕ ┐
- *   ┌───────────────────────────────┐ ┌ Now playing ─┐  │ INTRO            │
- *   │   ▮   ▮      falling notes     │ │ ● Guitar  D  │  │ | G |            │
- *   │ ███ a 3D piano, keys down ███ │ │ D3 · F#3 · A3│  │ G        D/F#    │
- *   └───────────────────────────────┘ └──────────────┘  │▌Morning light…   │
- *   [⏪] [▶] [⏩]      1:12 / 4:35   Speed [−] 100% [+]   │ Em         C     │
- *   ━━━━━━━━━━━━━━━━━●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  │ Every breath…    │
- *   ● Vocals [on] 🎹 ▤   ● Guitar [on] 🎹 ▤   …          │   as tall as the │
- *   [All instruments on] [Lyrics]                         │   whole player   │
- *                                                         └──────────────────┘
+ *   ┌──── G ──── next D/F# ──────────┐  ┌ Lyrics  [Chord spelling] ✕ ┐
+ *   │  D      B     the notes to     │  │ INTRO                       │
+ *   │  ▮  F#  ▮     come, each named │  │ | G |                       │
+ *   │ ███ a 3D piano ··· C3 ··· C4 ██ │  │ G           D/F#            │
+ *   └────────────────────────────────┘  │▌Morning light upon the hill │
+ *   ┌ Now playing ─────────────── ✕ ┐  │ Em              C           │
+ *   │ ● Guitar  D  │ ● Vocals  A4   │  │ Every breath a quiet song   │
+ *   └────────────────────────────────┘  │                             │
+ *   [⏪] [▶] [⏩]  1:12 / 4:35  Speed [−] 100% [+] │   as tall as the player     │
+ *   ● Vocals [on] 🎹 ▤  🔊 ────●── 80%           │                             │
+ *   [All instruments on] [Lyrics]                 └─────────────────────────────┘
  *
- * Each row has three buttons: **heard** (the big switch), **shown on the piano** (🎹), and **in the
- * side panel** (▤). A song opens with every instrument heard and the chords shown, so the first thing
- * seen is the piano playing the chords; the chords' own piano is not heard until it is switched on,
- * since the band plays them. The side panel starts closed; it sits beside the piano, never over it.
+ * Each row has three buttons — **heard** (the big switch), **shown on the piano** (🎹) and **in Now
+ * playing** (▤) — and a volume under them, kept while it is switched off. A song opens with every
+ * instrument heard at 100% and the chords shown, so the first thing seen is the piano playing the
+ * chords; the chords' own piano is not heard until it is switched on, since the band plays them.
  * Speed keeps the pitch; every song starts at 100%.
  *
- * **The words** have a column of their own on the right, as tall as the player (under the piano on a
- * narrow screen), open from the start when the app sent them; Lyrics, L or its ✕ show and hide it.
- * They follow the song as the app's Chords + Lyrics does: a line tapped plays from it, and a scroll
- * by hand holds the following for a few seconds.
+ * **The piano** shows the notes to come falling onto their keys, each with its name, so the next key
+ * is read before it comes; every C is named (C3, C4). They fall with reduce motion on too — they are
+ * the song itself — and only the glow and smooth scrolling are left out then. **Now playing**, under
+ * it, has a card for each instrument chosen with ▤: the chord its notes make and the keys pressed.
+ *
+ * **On the right, as tall as the player**, the lyrics with the chords over them; a song sent without
+ * words shows its chords as a chart there instead. Open from the start; Lyrics, L or its ✕ show and
+ * hide it. It follows the song as the app's Chords + Lyrics does: a line tapped plays from it, and a
+ * scroll by hand holds the following for a few seconds. On a narrow screen it comes under the
+ * transport.
+ *
+ * **Chord spelling** (in that column) writes each black key's chords as this person reads them —
+ * C# or Db, and so on — everywhere on the page: the lyrics, the chord strip, Now playing and the
+ * falling notes. It is the app's own rule (`spelling.ts`), kept in this browser for every song.
  *
  * Who may open a song is the server's to say, as everywhere on this page: the list is the rows
  * `shared_extractions` lets this person read, and opening one asks `request_shared_download` first,
@@ -55,7 +66,28 @@
     keys: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7.5 5v8M12 5v8M16.5 5v8M5.25 13v6M9.75 13v6M14.25 13v6M18.75 13v6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
     panel:
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM14.5 5v14M16.75 8.5h2.5M16.75 12h2.5M16.75 15.5h2.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>',
+    volume:
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   };
+
+  /** Chord spelling is kept in this browser, for every song. */
+  let SPELLING_KEY = 'chordero.praise.spelling';
+
+  function loadSpelling() {
+    try {
+      return core.readSpelling(JSON.parse(root.localStorage.getItem(SPELLING_KEY) || '{}'));
+    } catch (_error) {
+      return {};
+    }
+  }
+
+  function saveSpelling(spelling) {
+    try {
+      root.localStorage.setItem(SPELLING_KEY, JSON.stringify(spelling));
+    } catch (_error) {
+      // A browser that keeps nothing still uses the choice until the page closes.
+    }
+  }
 
   function icon(name) {
     let span = document.createElement('span');
@@ -75,11 +107,15 @@
       return style.getPropertyValue(name).trim() || fallback;
     };
     let colours = {};
+    let notes = {};
     core.PARTS.forEach(function (part) {
       colours[part] = read('--part-' + part, '#c26a12');
+      // Bright enough to read on the dark roll, in either theme.
+      notes[part] = read('--note-' + part, colours[part]);
     });
     return {
       parts: colours,
+      notes: notes,
       roll: read('--roll-bg', '#1f1c17'),
       line: read('--roll-line', '#3a342c'),
       body: read('--piano-body', '#17120e'),
@@ -316,21 +352,27 @@
       rows.forEach(function (part) {
         switches.panel[part] = false;
       });
-      let lyrics = (lead && lead.lyrics) || NO_LYRICS;
+      // The words with the chords over them; a song sent without words shows its chords as a chart.
+      let words = Boolean(lead && lead.lyrics.lines.length > 0);
+      let lyrics = words ? lead.lyrics : lead ? core.chordChart(lead.chords) : NO_LYRICS;
       let hasLyrics = lyrics.lines.length > 0;
-      // The words, when the app sent them, are open from the start: they are what the team reads.
+      let paneTitle = words ? 'Lyrics' : 'Chords';
+      // Open from the start: the words and chords are what the team reads.
       switches.lyrics = hasLyrics;
+      let spelling = loadSpelling();
       let colours = palette();
       let motion = !reducedMotion();
 
-      let extra = [];
-      if (lead && lead.key) extra.push('Key ' + lead.key);
-      if (lead && lead.bpm) extra.push(lead.bpm + ' bpm');
+      let baseFacts = facts.textContent;
       let left = core.daysLeft(row.expires_at, Date.now());
-      if (left) extra.push(left);
-      if (extra.length > 0) {
-        facts.textContent = [facts.textContent].concat(extra).filter(Boolean).join(' · ');
+      function paintFacts() {
+        let extra = [];
+        if (lead && lead.key) extra.push('Key ' + core.respellChord(lead.key, spelling));
+        if (lead && lead.bpm) extra.push(lead.bpm + ' bpm');
+        if (left) extra.push(left);
+        facts.textContent = [baseFacts].concat(extra).filter(Boolean).join(' · ');
       }
+      paintFacts();
 
       if (lead && lead.parts.chords) player.setPianoNotes(lead.parts.chords.notes);
       rows.forEach(function (part) {
@@ -360,85 +402,194 @@
       let pen = canvas.getContext('2d');
       let keyboard = pianoKit.createKeyboard();
 
-      // The side panel: what each chosen instrument is pressing now.
+      // Now playing: what each chosen instrument is pressing now, under the piano.
       let cardList = el('div', { class: 'now-cards' });
       let closePanel = el('button', {
         type: 'button',
         class: 'quiet round now-close',
-        'aria-label': 'Close the side panel',
+        'aria-label': 'Close Now playing',
         text: '✕',
       });
       let panel = el(
         'aside',
-        { class: 'now-panel', 'aria-label': 'What each instrument is playing' },
+        { class: 'now-pane', 'aria-label': 'What each instrument is playing' },
         [
-          el('div', { class: 'now-head' }, [el('h3', { text: 'Now playing' }), closePanel]),
-          cardList,
+          el('div', { class: 'now-box' }, [
+            el('div', { class: 'now-head' }, [el('h3', { text: 'Now playing' }), closePanel]),
+            cardList,
+          ]),
         ],
       );
       panel.hidden = true;
-      let stageRow = el('div', { class: 'stage-row' }, [stage, panel]);
       let cards = [];
 
-      // The words, with the chords over them: one button a line, to play from it.
+      // The words, with the chords over them (as spelled): one button a line, to play from it.
       let lyricList = el('ol', { class: 'lyric-lines' });
       let lyricViews = [];
-      lyrics.sections.forEach(function (section) {
-        if (section.heading) {
-          lyricList.appendChild(el('li', { class: 'lyric-heading', text: section.heading }));
-        }
-        section.lines.forEach(function (line) {
-          let button = el('button', {
-            type: 'button',
-            class: line.chords ? 'lyric-line chords' : 'lyric-line',
-            'aria-label':
-              'Play from ' + core.formatTime(line.start / 1000) + ': ' + core.lineWords(line),
+      let follow = { line: -2, pausedUntil: 0 };
+      function buildLyricList() {
+        let items = [];
+        lyricViews = [];
+        follow.line = -2;
+        lyrics.sections.forEach(function (section) {
+          if (section.heading) {
+            items.push(el('li', { class: 'lyric-heading', text: section.heading }));
+          }
+          section.lines.forEach(function (line) {
+            items.push(el('li', {}, [lyricButton(line)]));
           });
-          line.pieces.forEach(function (piece) {
-            if (line.chords) {
-              button.appendChild(
-                el('span', {
-                  class: piece.chord ? 'bar-chord' : 'bar',
-                  text: piece.chord || piece.text.trim(),
-                }),
-              );
-            } else if (piece.chord) {
-              // The chord over the word it changes on; an empty word still keeps the line.
-              button.appendChild(
-                el('span', { class: 'piece' }, [
-                  el('span', { class: 'piece-chord', text: piece.chord }),
-                  el('span', { class: 'piece-text', text: piece.text || '\u200b' }),
-                ]),
-              );
-            } else {
-              button.appendChild(document.createTextNode(piece.text));
-            }
-          });
-          button.addEventListener('click', function () {
-            follow.pausedUntil = 0;
-            player.seek(line.start / 1000).then(function () {
-              paintPlay();
-              kick();
-            });
-          });
-          lyricList.appendChild(el('li', {}, [button]));
-          lyricViews.push(button);
         });
+        lyricList.replaceChildren.apply(lyricList, items);
+      }
+      function lyricButton(line) {
+        let spelled = {
+          pieces: line.pieces.map(function (piece) {
+            return {
+              text: piece.text,
+              chord: piece.chord ? core.respellChord(piece.chord, spelling) : null,
+            };
+          }),
+          chords: line.chords,
+        };
+        let button = el('button', {
+          type: 'button',
+          class: line.chords ? 'lyric-line chords' : 'lyric-line',
+          'aria-label':
+            'Play from ' + core.formatTime(line.start / 1000) + ': ' + core.lineWords(spelled),
+        });
+        spelled.pieces.forEach(function (piece) {
+          if (line.chords) {
+            button.appendChild(
+              el('span', {
+                class: piece.chord ? 'bar-chord' : 'bar',
+                text: piece.chord || piece.text.trim(),
+              }),
+            );
+          } else if (piece.chord) {
+            // The chord over the word it changes on; an empty word still keeps the line.
+            button.appendChild(
+              el('span', { class: 'piece' }, [
+                el('span', { class: 'piece-chord', text: piece.chord }),
+                el('span', { class: 'piece-text', text: piece.text || '\u200b' }),
+              ]),
+            );
+          } else {
+            button.appendChild(document.createTextNode(piece.text));
+          }
+        });
+        button.addEventListener('click', function () {
+          follow.pausedUntil = 0;
+          player.seek(line.start / 1000).then(function () {
+            paintPlay();
+            kick();
+          });
+        });
+        lyricViews.push(button);
+        return button;
+      }
+
+      // Chord spelling: each black key's chords written the way this person reads them.
+      let spellingButton = el('button', {
+        type: 'button',
+        class: 'quiet spelling-toggle',
+        'aria-expanded': 'false',
       });
+      let spellingBox = el('div', {
+        class: 'spelling',
+        role: 'group',
+        'aria-label': 'Chord spelling',
+      });
+      spellingBox.hidden = true;
+      spellingButton.addEventListener('click', function () {
+        spellingBox.hidden = !spellingBox.hidden;
+        spellingButton.setAttribute('aria-expanded', spellingBox.hidden ? 'false' : 'true');
+      });
+      function paintSpelling() {
+        let pairs = core.spellingPairs(spelling);
+        let chosen = pairs.filter(function (pair) {
+          return pair.chosen !== null;
+        }).length;
+        spellingButton.textContent =
+          chosen > 0 ? 'Chord spelling · ' + chosen + ' set' : 'Chord spelling';
+        let rowsOfPairs = pairs.map(function (pair) {
+          return el(
+            'div',
+            { class: 'spell-pair' },
+            ['sharp', 'flat'].map(function (side) {
+              return el('button', {
+                type: 'button',
+                class: 'quiet spell',
+                text: pair[side],
+                'aria-pressed': pair.chosen === side ? 'true' : 'false',
+                onclick: function () {
+                  chooseSpelling(pair.pitchClass, side);
+                },
+              });
+            }),
+          );
+        });
+        let reset =
+          chosen > 0
+            ? el('button', {
+                type: 'button',
+                class: 'quiet spell-reset',
+                text: 'As sent',
+                onclick: function () {
+                  spelling = {};
+                  spellingChanged();
+                },
+              })
+            : null;
+        spellingBox.replaceChildren.apply(
+          spellingBox,
+          [
+            el('p', {
+              class: 'spelling-note',
+              text: 'How chords on the black keys are written, here and on the piano. Not chosen: as sent from the app.',
+            }),
+            el('div', { class: 'spell-pairs' }, rowsOfPairs),
+            reset,
+          ].filter(Boolean),
+        );
+      }
+      function chooseSpelling(pitchClass, side) {
+        let next = Object.assign({}, spelling);
+        if (next[pitchClass] === side) delete next[pitchClass];
+        else next[pitchClass] = side;
+        spelling = core.readSpelling(next);
+        spellingChanged();
+      }
+      function spellingChanged() {
+        saveSpelling(spelling);
+        paintSpelling();
+        buildLyricList();
+        paintFacts();
+        lastChord = null;
+        cards.forEach(function (view) {
+          view.last = null;
+        });
+        kick();
+      }
+
       let closeLyrics = el('button', {
         type: 'button',
         class: 'quiet round now-close',
-        'aria-label': 'Close the lyrics',
+        'aria-label': 'Close the ' + paneTitle.toLowerCase(),
         text: '✕',
       });
-      let lyricsPane = el('aside', { class: 'lyrics-pane', 'aria-label': 'Lyrics' }, [
-        el('div', { class: 'lyrics-box' }, [
-          el('div', { class: 'now-head' }, [el('h3', { text: 'Lyrics' }), closeLyrics]),
+      let lyricsPane = el('aside', { class: 'side-pane lyrics-pane', 'aria-label': paneTitle }, [
+        el('div', { class: 'side-box' }, [
+          el('div', { class: 'now-head' }, [
+            el('h3', { text: paneTitle }),
+            el('div', { class: 'head-tools' }, [spellingButton, closeLyrics]),
+          ]),
+          spellingBox,
           lyricList,
         ]),
       ]);
       lyricsPane.hidden = true;
-      let follow = { line: -2, pausedUntil: 0 };
+      buildLyricList();
+      paintSpelling();
       ['wheel', 'touchmove'].forEach(function (type) {
         lyricList.addEventListener(
           type,
@@ -554,6 +705,27 @@
           paintCards();
           paintRows();
         });
+        // Its volume, kept while it is switched off and back on; every song starts at 100%.
+        let volume = el('input', {
+          type: 'range',
+          class: 'volume',
+          min: '0',
+          max: '100',
+          step: '1',
+          value: '100',
+          'aria-label': core.LABELS[part] + ' volume',
+        });
+        let volumeValue = el('span', { class: 'volume-value', text: '100%' });
+        if (part === 'chords' && !player.canPlayPiano()) volume.disabled = true;
+        volume.addEventListener('input', function () {
+          let level = Number(volume.value) / 100;
+          volumeValue.textContent = volume.value + '%';
+          volume.setAttribute('aria-valuetext', volume.value + ' percent');
+          if (part === 'chords') player.setPianoVolume(level);
+          else player.setVolume(part, level);
+        });
+        let volumeIcon = icon('volume');
+        volumeIcon.classList.add('volume-icon');
         let item = el('li', { class: 'part', 'data-part': part }, [
           el('span', { class: 'dot' }),
           el('span', { class: 'part-name' }, [el('span', { text: core.LABELS[part] }), hint]),
@@ -561,6 +733,7 @@
           heard,
           shown,
           side,
+          el('div', { class: 'part-volume' }, [volumeIcon, volume, volumeValue]),
         ]);
         return { part: part, item: item, heard: heard, shown: shown, side: side };
       });
@@ -618,8 +791,7 @@
         );
         let open = cards.length > 0;
         panel.hidden = !open;
-        stageRow.classList.toggle('with-panel', open);
-        // The piano is narrower or wider now.
+        // The page is taller or shorter now.
         relayout();
       }
 
@@ -655,9 +827,9 @@
         ? el('button', {
             type: 'button',
             class: 'quiet lyrics-toggle',
-            text: 'Lyrics',
+            text: paneTitle,
             'aria-pressed': 'false',
-            title: 'Show or hide the words',
+            title: 'Show or hide the ' + paneTitle.toLowerCase(),
             onclick: toggleLyrics,
           })
         : null;
@@ -681,7 +853,8 @@
         { class: 'player-main' },
         [
           strip,
-          stageRow,
+          stage,
+          panel,
           el('div', { class: 'transport' }, [
             backButton,
             playButton,
@@ -705,7 +878,7 @@
                 'Space plays or pauses · ← → move 5 seconds · − + change the speed · 1–' +
                 rows.length +
                 ' switch the rows' +
-                (hasLyrics ? ' · L shows the lyrics' : ''),
+                (hasLyrics ? ' · L shows the ' + paneTitle.toLowerCase() : ''),
             }),
           ]),
         ].filter(Boolean),
@@ -738,18 +911,15 @@
         });
         layout = core.keyboardLayout(core.fitRange(pitches, width, 3, 14), width);
         size.width = width;
-        size.roll = motion ? Math.round(Math.max(120, Math.min(260, width * 0.32))) : 0;
+        // The notes to come are what the piano is for, so they fall even with reduce motion on:
+        // they are the song's content, as a video's picture is. Only the glow and smooth scrolling go.
+        size.roll = Math.round(Math.max(180, Math.min(420, width * 0.45)));
         // Keys about as long as a real piano's for their width, within what a screen can spare.
         size.keys = Math.round(Math.max(84, Math.min(170, layout.whiteWidth * 3.4)));
         canvas.width = Math.round(width * ratio);
         canvas.height = Math.round((size.roll + size.keys) * ratio);
         canvas.style.height = size.roll + size.keys + 'px';
         pen.setTransform(ratio, 0, 0, ratio, 0, 0);
-        // Beside the piano the panel is no taller than it; under it, as tall as its cards.
-        panel.style.maxHeight = '';
-        if (!panel.hidden && panel.offsetTop === stage.offsetTop) {
-          panel.style.maxHeight = stage.offsetHeight + 'px';
-        }
         clearLine();
         cards.forEach(function (view) {
           view.last = null;
@@ -768,6 +938,19 @@
           names.length > 0 ? 'A piano playing the ' + names.join(', ').toLowerCase() : 'A piano',
         );
         kick();
+      }
+
+      function drawFalling(falling) {
+        pianoKit.drawFallingNote(
+          pen,
+          falling[0],
+          falling[1],
+          falling[2],
+          falling[3],
+          falling[4],
+          falling[5],
+          size.roll,
+        );
       }
 
       function draw() {
@@ -790,8 +973,15 @@
           layout.keys.forEach(function (key) {
             if (!key.black && key.midi % 12 === 0) pen.fillRect(key.x, 0, 1, rollHeight);
           });
+          // Each note falls onto its key with its name on it: the next key is read before it comes.
+          // The white keys' notes first, so the narrower black keys' sit over them.
+          let blacks = [];
+          let names = [];
+          for (let pitchClass = 0; pitchClass < 12; pitchClass += 1) {
+            names.push(core.keyName(pitchClass, spelling));
+          }
           parts.forEach(function (part) {
-            pen.fillStyle = colours.parts[part];
+            let colour = colours.notes[part];
             core.notesBetween(lead.parts[part], ms, ms + core.VISIBLE_MS).forEach(function (note) {
               let key = layout.byMidi[core.clampToRange(note.midi, layout.range)];
               if (!key) return;
@@ -800,12 +990,12 @@
               bottom = Math.min(rollHeight, bottom);
               top = Math.max(0, top);
               if (bottom - top < 1) return;
-              let inset = key.black ? 1 : 2;
-              pen.globalAlpha = 0.55 + 0.45 * (note.velocity / 127);
-              pen.fillRect(key.x + inset, top, Math.max(1, key.width - inset * 2), bottom - top);
+              let falling = [key, top, bottom, colour, note.velocity, names[note.midi % 12]];
+              if (key.black) blacks.push(falling);
+              else drawFalling(falling);
             });
           });
-          pen.globalAlpha = 1;
+          blacks.forEach(drawFalling);
         }
 
         // Keys: the first instrument shown lights a key in its colour.
@@ -813,7 +1003,7 @@
         parts.forEach(function (part) {
           core.soundingAt(lead.parts[part], ms).forEach(function (midi) {
             let at = core.clampToRange(midi, layout.range);
-            if (!lit[at]) lit[at] = colours.parts[part];
+            if (!lit[at]) lit[at] = colours.notes[part];
           });
         });
         keyboard.draw(
@@ -822,7 +1012,7 @@
           { top: rollHeight, width: width, height: keysHeight, ratio: root.devicePixelRatio || 1 },
           lit,
           colours,
-          motion && rollHeight > 0,
+          motion,
         );
       }
 
@@ -830,15 +1020,17 @@
       function paintPanel(ms) {
         cards.forEach(function (view) {
           let now = core.playingAt(lead.parts[view.part], ms);
-          let chord = now.chord;
+          let chord = now.chord === null ? null : core.respellChord(now.chord, spelling);
           let next = '';
           if (view.part === 'chords' && lead.chords.length > 0) {
             let timeline = core.chordNow(lead.chords, ms);
-            chord = timeline.now ? timeline.now.name : null;
-            next = timeline.next ? 'next ' + timeline.next.name : '';
+            chord = timeline.now ? core.respellChord(timeline.now.name, spelling) : null;
+            next = timeline.next ? 'next ' + core.respellChord(timeline.next.name, spelling) : '';
           }
           // One note alone (a voice, a bass line) is shown as the note.
-          if (chord === null && now.pitches.length === 1) chord = core.noteName(now.pitches[0]);
+          if (chord === null && now.pitches.length === 1) {
+            chord = core.noteName(now.pitches[0], spelling);
+          }
           let key = (chord || '') + '|' + next + '|' + now.pitches.join(',');
           if (key === view.last) return;
           view.last = key;
@@ -850,7 +1042,11 @@
               ? 'Not playing'
               : now.pitches.length === 1
                 ? ''
-                : now.pitches.map(core.noteName).join(' · ');
+                : now.pitches
+                    .map(function (midi) {
+                      return core.noteName(midi, spelling);
+                    })
+                    .join(' · ');
           pianoKit.drawMini(view.keys, now.pitches, colours.parts[view.part], colours, core);
         });
       }
@@ -893,8 +1089,8 @@
       function paintStrip(ms) {
         if (!strip) return;
         let chord = core.chordNow(lead.chords, ms);
-        let name = chord.now ? chord.now.name : '–';
-        let next = chord.next ? chord.next.name : '';
+        let name = chord.now ? core.respellChord(chord.now.name, spelling) : '–';
+        let next = chord.next ? core.respellChord(chord.next.name, spelling) : '';
         if (name !== lastChord) {
           chordNow.textContent = name;
           lastChord = name;

@@ -19,8 +19,17 @@
   --part-drums: #7b6f63;
   --part-other: #7a52c7;
   --part-chords: #a87800;
-  --roll-bg: #efe5d4;
-  --roll-line: #e0d3bf;
+  /* The roll the notes fall down: dark in both themes, like a stage, so the notes stand out. */
+  --roll-bg: #0f0d0b;
+  --roll-line: #2a251f;
+  --roll-ink: #b3a796;
+  --note-vocals: #ef7fa1;
+  --note-guitar: #f08a5a;
+  --note-bass: #4fc7b3;
+  --note-piano: #7aa8f5;
+  --note-drums: #a89c8e;
+  --note-other: #b393f0;
+  --note-chords: #f2c14e;
   --piano-body: #1c1510;
   --felt: #7a2026;
 }
@@ -44,8 +53,8 @@
     --part-drums: #a89c8e;
     --part-other: #b393f0;
     --part-chords: #f2c14e;
-    --roll-bg: #1a1713;
-    --roll-line: #2c2721;
+    --roll-bg: #0b0a08;
+    --roll-line: #26211b;
     --piano-body: #0e0b08;
     --felt: #5c171c;
   }
@@ -260,7 +269,7 @@ button:disabled {
   max-width: 960px;
 }
 
-/* With the words' column open, the page widens by it, so the piano keeps its room. */
+/* With the lyrics column open, the page widens by it, so the piano keeps its room. */
 .wide.lyrics-open .top,
 .wide.lyrics-open main,
 .wide.lyrics-open .foot {
@@ -485,11 +494,6 @@ button:disabled {
   background: var(--part-chords);
 }
 
-.stage-row {
-  display: grid;
-  gap: 12px;
-}
-
 .stage {
   position: relative;
   min-width: 0;
@@ -508,32 +512,13 @@ button:disabled {
   position: absolute;
   inset: 0 16px auto;
   margin: 16px 0 0;
-  color: var(--ink-soft);
+  color: var(--roll-ink);
   text-align: center;
   pointer-events: none;
 }
 
 .stage-empty:empty {
   display: none;
-}
-
-/* The side panel: beside the piano where there is room, under it where there is not. */
-@media (min-width: 760px) {
-  .stage-row.with-panel {
-    grid-template-columns: minmax(0, 1fr) 280px;
-    align-items: start;
-  }
-}
-
-.now-panel {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
-  overflow-y: auto;
 }
 
 .now-head {
@@ -553,21 +538,33 @@ button:disabled {
   width: 36px;
 }
 
-.now-cards {
+/* Now playing: under the piano, a card per chosen instrument side by side. */
+.now-box {
   display: grid;
   gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
 }
 
-@media (max-width: 759px) {
+.now-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  align-content: start;
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
   .now-cards {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   }
 }
 
 .now-card {
   display: grid;
-  gap: 4px;
-  padding: 6px 10px 8px;
+  gap: 6px;
+  padding: 8px 12px 10px;
   border: 1px solid var(--border);
   border-left: 4px solid var(--c);
   border-radius: 10px;
@@ -597,7 +594,7 @@ button:disabled {
 }
 
 .now-chord {
-  font-size: 24px;
+  font-size: 30px;
   font-weight: 800;
   line-height: 1.1;
   color: var(--c);
@@ -616,20 +613,21 @@ button:disabled {
   margin: 0;
   min-height: 1.4em;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
 .mini-keys {
   display: block;
   width: 100%;
-  height: 40px;
+  height: 52px;
   border-radius: 6px;
 }
 
 /*
- * The words: a column of their own, on the right of the whole player and as tall as it (held in view
- * while the page scrolls); on a narrower screen, under the piano and the transport, before the rows.
+ * The lyrics with their chords: a column of their own on the right of the whole player, as tall as it
+ * and held in view while the page scrolls. On a narrower screen, under the transport, before the rows,
+ * in a box of their own height.
  */
 .player-main {
   display: grid;
@@ -637,15 +635,18 @@ button:disabled {
   min-width: 0;
 }
 
-.lyrics-box {
+.side-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  height: min(60vh, 520px);
+  gap: 8px;
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
+}
+
+.lyrics-pane .side-box {
+  height: min(60vh, 520px);
 }
 
 @media (min-width: 1100px) {
@@ -653,7 +654,7 @@ button:disabled {
     grid-template-columns: minmax(0, 1fr) 340px;
   }
 
-  .lyrics-box {
+  .lyrics-pane .side-box {
     position: sticky;
     top: 16px;
     height: 100%;
@@ -666,14 +667,77 @@ button:disabled {
     display: contents;
   }
 
-  .player-body.with-lyrics .lyrics-pane {
+  .player-body .side-pane {
     order: 1;
   }
 
-  .player-body.with-lyrics .parts,
-  .player-body.with-lyrics .player-foot {
+  .player-body .parts,
+  .player-body .player-foot {
     order: 2;
   }
+}
+
+.head-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.spelling-toggle {
+  min-height: 36px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.spelling-toggle[aria-expanded='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+/* Chord spelling: each black key's two names, the one chosen pressed. */
+.spelling {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.spelling-note {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 12px;
+}
+
+.spell-pairs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.spell-pair {
+  display: grid;
+  gap: 4px;
+}
+
+.spell,
+.spell-reset {
+  min-height: 34px;
+  padding: 0 6px;
+  font-size: 14px;
+}
+
+.spell[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+
+.spell-reset {
+  justify-self: start;
+  padding: 0 12px;
 }
 
 .lyric-lines {
@@ -857,8 +921,8 @@ button:disabled {
   display: grid;
   grid-template-columns: auto 1fr auto auto auto auto;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px 8px 14px;
+  gap: 6px 10px;
+  padding: 8px 10px 6px 14px;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
@@ -882,6 +946,34 @@ button:disabled {
 
 .part-hint:empty {
   display: none;
+}
+
+/* Each instrument's volume, under its name and buttons, in its colour. */
+.part-volume {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: auto 1fr 42px;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+}
+
+.volume-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.volume {
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  accent-color: var(--c);
+}
+
+.volume-value {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .part kbd {

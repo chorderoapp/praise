@@ -34,8 +34,8 @@
     chords: 'Chords',
   };
 
-  /** How far ahead the falling notes show. */
-  let VISIBLE_MS = 3000;
+  /** How far ahead the falling notes show: long enough to read the next few keys before they come. */
+  let VISIBLE_MS = 4000;
   /** A stem this far from the first, two checks running, is put back in step. */
   let DRIFT_TOLERANCE_S = 0.035;
   let DRIFT_STRIKES = 2;
@@ -72,6 +72,20 @@
   let RECENT_MS = 900;
   /** Spelled with sharps: the app's default (`CHROMATIC`, `src/features/chords/notes.ts`). */
   let NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  let FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+  // Chord spelling, as the app's Settings → Chord spelling (`spelling.ts`): only the five black keys
+  // have two names a musician would write, and a choice for one is kept for every chord and note.
+  let BLACK_KEYS = [1, 3, 6, 8, 10];
+  let LETTERS = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  // The app's chord reading (`parseChord.ts`): an uppercase root, its accidental, the suffix kept as
+  // written, and a slash bass; "N.C." is no chord; a group of chords keeps the marks between them.
+  let NO_CHORD_NAME = /^n\.?c\.?$/i;
+  let CHORD_NAME = /^([A-G])([#b♯♭]?)([^/\s]*)(?:\/([A-G])([#b♯♭]?))?$/;
+  let GROUP_SEPARATOR = /([\s\-–—|,]+|[()])/;
+  let SEPARATOR_ONLY = /^[\s\-–—|,()]+$/;
+  /** Chords on one line of a song's chord chart, when it has no words. */
+  let CHART_CHORDS = 4;
   /** Every kind of chord named, commonest first, with its suffix and its notes above the root. */
   let CHORD_KINDS = [
     ['', [0, 4, 7]],
@@ -329,9 +343,155 @@
     return ((midi % 12) + 12) % 12;
   }
 
-  /** "C4", "F#3": middle C is C4 (`noteNames.ts`). */
-  function noteName(midi) {
-    return NOTE_NAMES[pitchClassOf(midi)] + (Math.floor(midi / 12) - 1);
+  /** "C4", "F#3": middle C is C4, spelled as chosen, sharps otherwise (`noteNames.ts`). */
+  function noteName(midi, spelling) {
+    return spellPitchClass(pitchClassOf(midi), false, spelling) + (Math.floor(midi / 12) - 1);
+  }
+
+  /** A note's name without its octave, as chosen: "F#" or "Gb" for 66. */
+  function keyName(midi, spelling) {
+    return spellPitchClass(pitchClassOf(midi), false, spelling);
+  }
+
+  // --- chord spelling --------------------------------------------------------------------------
+
+  /** A spelling choice as kept: `{1: 'sharp', 10: 'flat'}`, black keys only; anything else dropped. */
+  function readSpelling(raw) {
+    let out = {};
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    BLACK_KEYS.forEach(function (pitchClass) {
+      let value = raw[pitchClass];
+      if (value === 'sharp' || value === 'flat') out[pitchClass] = value;
+    });
+    return out;
+  }
+
+  function hasSpelling(spelling) {
+    return (
+      Boolean(spelling) &&
+      BLACK_KEYS.some(function (pitchClass) {
+        return spelling[pitchClass] !== undefined;
+      })
+    );
+  }
+
+  /** The five choices, for the control: each black key's two names, and which is chosen. */
+  function spellingPairs(spelling) {
+    return BLACK_KEYS.map(function (pitchClass) {
+      return {
+        pitchClass: pitchClass,
+        sharp: NOTE_NAMES[pitchClass],
+        flat: FLAT_NAMES[pitchClass],
+        chosen: (spelling && spelling[pitchClass]) || null,
+      };
+    });
+  }
+
+  /** One pitch class's name: the choice for it, or flats or sharps as before. */
+  function spellPitchClass(pitchClass, preferFlats, spelling) {
+    let chosen = spelling ? spelling[pitchClass] : undefined;
+    let flats = chosen === undefined ? preferFlats : chosen === 'flat';
+    return (flats ? FLAT_NAMES : NOTE_NAMES)[pitchClass];
+  }
+
+  function accidentalOf(mark) {
+    if (mark === '#' || mark === '♯') return '#';
+    if (mark === 'b' || mark === '♭') return 'b';
+    return '';
+  }
+
+  /** A note as written, read: its pitch class, and its usual name (E#, Fb, B#, Cb fold to naturals). */
+  function readNote(letter, mark) {
+    let accidental = accidentalOf(mark);
+    let index =
+      (LETTERS[letter] + (accidental === '#' ? 1 : accidental === 'b' ? -1 : 0) + 12) % 12;
+    let written = letter + accidental;
+    let name =
+      written === NOTE_NAMES[index] || written === FLAT_NAMES[index]
+        ? written
+        : (accidental === 'b' ? FLAT_NAMES : NOTE_NAMES)[index];
+    return { index: index, name: name };
+  }
+
+  function readChordName(input) {
+    let name = String(input).trim();
+    if (name === '' || NO_CHORD_NAME.test(name)) return null;
+    let match = CHORD_NAME.exec(name);
+    if (match === null) return null;
+    let root = readNote(match[1], match[2]);
+    let bass = match[4] ? readNote(match[4], match[5] || '') : null;
+    return { root: root, suffix: match[3] || '', bass: bass };
+  }
+
+  /** A group of chords written as one (`A-B-C#m`, `(A)`): its pieces, or null when it is not one. */
+  function chordGroupParts(name) {
+    if (!GROUP_SEPARATOR.test(name)) return null;
+    let parts = name.split(GROUP_SEPARATOR).filter(function (part) {
+      return part.length > 0;
+    });
+    let chords = 0;
+    for (let i = 0; i < parts.length; i += 1) {
+      let part = parts[i];
+      if (SEPARATOR_ONLY.test(part)) continue;
+      if (readChordName(part) === null && !NO_CHORD_NAME.test(part.trim())) return null;
+      chords += 1;
+    }
+    return chords > 0 ? parts : null;
+  }
+
+  /**
+   * A chord as chosen (the app's `respellChord`): `Abm7` → `G#m7` when G# is chosen. The suffix is
+   * kept as written; a note not chosen keeps the chord's own family (flats if it is written with any).
+   * No choice, "N.C." and what is not a chord come back as they are.
+   */
+  function respellChord(name, spelling) {
+    if (!hasSpelling(spelling)) return name;
+    let parts = chordGroupParts(name);
+    if (parts !== null) {
+      return parts
+        .map(function (part) {
+          return SEPARATOR_ONLY.test(part) ? part : respellChord(part, spelling);
+        })
+        .join('');
+    }
+    let chord = readChordName(name);
+    if (chord === null) return name;
+    let flats = /b$/.test(chord.root.name) || (chord.bass !== null && /b$/.test(chord.bass.name));
+    return (
+      spellPitchClass(chord.root.index, flats, spelling) +
+      chord.suffix +
+      (chord.bass === null ? '' : '/' + spellPitchClass(chord.bass.index, flats, spelling))
+    );
+  }
+
+  /**
+   * A song with chords but no words, as a chart to follow: its chords in lines of four bars,
+   * "| G | D/F# | Em | C |", each line timed like a sung one. The same shape as `readLyrics`.
+   */
+  function chordChart(chords) {
+    let changes = [];
+    (chords || []).forEach(function (chord) {
+      let last = changes[changes.length - 1];
+      if (last && last.name === chord.name && chord.start <= last.end + 1) last.end = chord.end;
+      else changes.push({ start: chord.start, end: chord.end, name: chord.name });
+    });
+    let lines = [];
+    for (let at = 0; at < changes.length && lines.length < LIMITS.lyricLines; at += CHART_CHORDS) {
+      let chunk = changes.slice(at, at + CHART_CHORDS);
+      let pieces = [{ text: '|', chord: null }];
+      chunk.forEach(function (change) {
+        pieces.push({ text: '', chord: change.name }, { text: '|', chord: null });
+      });
+      let after = changes[at + CHART_CHORDS];
+      lines.push({
+        start: chunk[0].start,
+        end: after ? after.start : chunk[chunk.length - 1].end,
+        chords: true,
+        pieces: pieces,
+        index: lines.length,
+      });
+    }
+    return { sections: lines.length > 0 ? [{ heading: null, lines: lines }] : [], lines: lines };
   }
 
   /**
@@ -865,6 +1025,12 @@
     formatRate: formatRate,
     readLead: readLead,
     readLyrics: readLyrics,
+    chordChart: chordChart,
+    keyName: keyName,
+    readSpelling: readSpelling,
+    hasSpelling: hasSpelling,
+    spellingPairs: spellingPairs,
+    respellChord: respellChord,
     lineWords: lineWords,
     lineIndexAt: lineIndexAt,
     LINE_LINGER_MS: LINE_LINGER_MS,
