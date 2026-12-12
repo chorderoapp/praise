@@ -1064,10 +1064,49 @@ button:disabled {
   gap: 8px;
 }
 
-.lyrics-toggle[aria-pressed='true'] {
+.lyrics-toggle[aria-pressed='true'],
+.keyboard-toggle[aria-pressed='true'] {
   background: var(--accent-soft);
   color: var(--accent-ink);
   border-color: transparent;
+}
+
+/* A keyboard heard: a dot before its name, lit while one is plugged in. */
+.keyboard-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.keyboard-toggle .dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--ink-soft);
+  opacity: 0.6;
+}
+
+.keyboard-toggle.live .dot {
+  background: #2e9d5b;
+  opacity: 1;
+}
+
+.keyboard-toggle .keyboard-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.piano-credit {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+}
+
+.piano-credit a {
+  color: inherit;
 }
 
 @media (max-width: 560px) {

@@ -5,8 +5,8 @@
  *   <audio> per pitched stem (a blob URL: the whole file, downloaded first)
  *      └─ MediaElementSource ─ Gain (its volume, or 0 when off; 15 ms ramp) ─ pitched ─ transpose ─┐
  *   <audio> drums ─ MediaElementSource ─ Gain ─ Delay (as late as the transpose) ────────────────┼─ master
- *   the chords' piano: oscillators, scheduled ahead, moved by the transpose ─ Gain ─────────────┤
- *   a key pressed on the page's piano: the same voice, held while the key is ─ Gain ────────────┘
+ *   the chords' piano: piano notes, scheduled ahead, moved by the transpose ─ Gain ─────────────┤
+ *   a key pressed on the page's piano or a keyboard: the same, held ─ Gain ─ limiter ───────────┘
  *
  * **Why <audio> and not decoded buffers:** decoding six four-minute stems takes ~500 MB, which a
  * phone's browser does not survive; an <audio> element keeps its file compressed (~8 MB) and decodes
@@ -28,9 +28,14 @@
  * the clock tells what is heard, not what the elements are playing. A browser without AudioWorklet
  * has no transpose, as an app build without the pitch patch has none.
  *
- * **The page's piano can be played** (`pressKey`, `releaseKey`): the chords' piano's voice, sounding
- * at once — not held back like the song, since it is played now — and for as long as the key is
- * held, dying away slowly as a piano's string does.
+ * **The page's piano can be played** (`pressKey`, `releaseKey`), with a mouse, fingers or a MIDI
+ * keyboard plugged in: the chords' piano's voice, sounding at once — not held back like the song,
+ * since it is played now — and for as long as the key is held.
+ *
+ * **The piano's voice** is a recorded grand piano (`piano-samples.js`: the Salamander Grand Piano,
+ * CC BY 3.0, a note every three semitones, the rest played faster or slower from the nearest),
+ * loaded the first time a piano is wanted. Until it is in, or where it cannot be, a simple one of
+ * oscillators plays.
  *
  * Without Web Audio (very old browsers) the elements' own volume and mute do it, and there is no
  * piano.
@@ -107,6 +112,83 @@
     });
   }
 
+  // --- the recorded piano ----------------------------------------------------------------------
+
+  /**
+   * The recorded piano (`piano-samples.js`, ~2.6 MB): loaded once for the page, only when a piano
+   * is first wanted — a key played, a keyboard plugged in, or the chords' piano switched on.
+   */
+  let SAMPLES_URL = 'piano-samples.js';
+  /** Loud enough to be the start of a note; below it is the MP3's own silence. */
+  let ONSET_LEVEL = 0.003;
+  /** A recorded note's level at full strength, about the simple piano's. */
+  let RECORDED_LEVEL = 0.55;
+  let samplesScript = null;
+
+  function loadSamplesScript() {
+    if (root.ChorderoPianoSamples) return Promise.resolve(root.ChorderoPianoSamples);
+    if (samplesScript) return samplesScript;
+    samplesScript = new Promise(function (resolve, reject) {
+      if (typeof document === 'undefined') {
+        reject(new Error('no-document'));
+        return;
+      }
+      let script = document.createElement('script');
+      script.src = SAMPLES_URL;
+      script.async = true;
+      script.onload = function () {
+        if (root.ChorderoPianoSamples) resolve(root.ChorderoPianoSamples);
+        else reject(new Error('no-samples'));
+      };
+      script.onerror = function () {
+        reject(new Error('could not load ' + SAMPLES_URL));
+      };
+      document.head.appendChild(script);
+    }).catch(function (error) {
+      samplesScript = null;
+      throw error;
+    });
+    return samplesScript;
+  }
+
+  function base64Bytes(text) {
+    let binary = atob(text);
+    let bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  /** `decodeAudioData`, as a promise in old Safari too. */
+  function decode(context, data) {
+    return new Promise(function (resolve, reject) {
+      let promise = context.decodeAudioData(data, resolve, reject);
+      if (promise && typeof promise.catch === 'function') promise.catch(reject);
+    });
+  }
+
+  /**
+   * Where a recording's sound begins, in seconds, from its samples `data` at `sampleRate`: an MP3
+   * starts with a few milliseconds of silence, which a key played by hand must not wait through.
+   */
+  function onsetOf(data, sampleRate) {
+    let limit = Math.min(data.length, Math.round(sampleRate * 0.2));
+    for (let i = 0; i < limit; i += 1) {
+      if (Math.abs(data[i]) > ONSET_LEVEL) return Math.max(0, i - 24) / sampleRate;
+    }
+    return 0;
+  }
+
+  /** Of `samples` (`{midi}`, by pitch), the one nearest `midi`: it is played that much faster. */
+  function nearestSample(samples, midi) {
+    let best = null;
+    for (let i = 0; i < samples.length; i += 1) {
+      if (best === null || Math.abs(samples[i].midi - midi) < Math.abs(best.midi - midi)) {
+        best = samples[i];
+      }
+    }
+    return best;
+  }
+
   /** A volume as the player takes it: a number from 0 to 1. */
   function clampVolume(volume) {
     let value = Number(volume);
@@ -124,6 +206,9 @@
     /** The keys pressed on the page's piano, and where they sound. */
     let hand = null;
     let pressed = {};
+    /** The recorded piano, decoded: `[{midi, buffer, start}]` by pitch, or null till it is. */
+    let samples = null;
+    let sampling = null;
     /** Seconds the transpose holds everything back, and where it stands. */
     let latency = 0;
     let transpose = 0;
@@ -183,10 +268,77 @@
     // --- the chords' piano ---------------------------------------------------------------------
 
     /**
-     * A piano note from `when` into `into`, sounding until `letGo`: struck, falling back at once,
-     * then dying away slowly, as a piano's string does.
+     * Load and decode the recorded piano, once. Resolves true when it is ready; false where it
+     * cannot be (then the simple piano goes on playing).
      */
+    function wantSamples() {
+      if (sampling || !ctx) return sampling || Promise.resolve(false);
+      let forCtx = ctx;
+      sampling = loadSamplesScript()
+        .then(function (kit) {
+          return Promise.all(
+            Object.keys(kit.notes).map(function (key) {
+              return decode(forCtx, base64Bytes(kit.notes[key])).then(function (buffer) {
+                return {
+                  midi: Number(key),
+                  buffer: buffer,
+                  start: onsetOf(buffer.getChannelData(0), buffer.sampleRate),
+                };
+              });
+            }),
+          );
+        })
+        .then(function (decoded) {
+          if (ctx !== forCtx) return false;
+          samples = decoded.sort(function (a, b) {
+            return a.midi - b.midi;
+          });
+          return true;
+        })
+        .catch(function (error) {
+          if (ctx === forCtx) console.warn('[instruments] a simple piano plays instead', error);
+          return false;
+        });
+      return sampling;
+    }
+
+    /** A piano note from `when` into `into`, sounding until `letGo`: recorded once it is loaded. */
     function strike(midi, velocity, when, into) {
+      return samples
+        ? strikeRecorded(midi, velocity, when, into)
+        : strikeSimple(midi, velocity, when, into);
+    }
+
+    /**
+     * The recorded piano's nearest note, played faster or slower to `midi`. Softer is quieter and
+     * darker, as a piano's hammer is.
+     */
+    function strikeRecorded(midi, velocity, when, into) {
+      let sample = nearestSample(samples, midi);
+      let strength = Math.max(0.05, Math.min(1, velocity / 127));
+      let out = ctx.createGain();
+      out.gain.value = RECORDED_LEVEL * Math.pow(strength, 1.5);
+      let tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.frequency.value = 1500 + 18000 * strength * strength;
+      let source = ctx.createBufferSource();
+      source.buffer = sample.buffer;
+      source.playbackRate.value = Math.pow(2, (midi - sample.midi) / 12);
+      source.connect(tone);
+      tone.connect(out);
+      out.connect(into);
+      source.start(when, sample.start);
+      source.onended = function () {
+        out.disconnect();
+      };
+      return { out: out, sources: [source] };
+    }
+
+    /**
+     * The simple piano, while the recorded one loads or where it cannot: struck, falling back at
+     * once, then dying away slowly, as a piano's string does.
+     */
+    function strikeSimple(midi, velocity, when, into) {
       let frequency = 440 * Math.pow(2, (midi - 69) / 12);
       let peak = 0.11 * Math.max(0.15, velocity / 127);
       let out = ctx.createGain();
@@ -214,19 +366,18 @@
         osc.start(when);
         return osc;
       });
-      let entry = { out: out, oscillators: oscillators };
       oscillators[0].onended = function () {
         out.disconnect();
       };
-      return entry;
+      return { out: out, sources: oscillators };
     }
 
-    /** Let a note go at `at`: it dies away in a moment, and its oscillators stop. */
+    /** Let a note go at `at`: it dies away in a moment, as a damper stops a string, and stops. */
     function letGo(entry, at) {
       entry.out.gain.cancelScheduledValues(at);
       entry.out.gain.setTargetAtTime(0, at, 0.1);
-      entry.oscillators.forEach(function (osc) {
-        osc.stop(at + 0.6);
+      entry.sources.forEach(function (source) {
+        source.stop(at + 0.6);
       });
     }
 
@@ -235,7 +386,7 @@
       let entry = strike(midi, velocity, when, piano.gain);
       letGo(entry, when + Math.max(0.12, length));
       piano.voices.push(entry);
-      entry.oscillators[0].onended = function () {
+      entry.sources[0].onended = function () {
         entry.out.disconnect();
         piano.voices = piano.voices.filter(function (other) {
           return other !== entry;
@@ -250,8 +401,8 @@
         try {
           entry.out.gain.cancelScheduledValues(now);
           entry.out.gain.setTargetAtTime(0, now, 0.02);
-          entry.oscillators.forEach(function (osc) {
-            osc.stop(now + 0.1);
+          entry.sources.forEach(function (source) {
+            source.stop(now + 0.1);
           });
         } catch (_ignored) {
           // Already stopped.
@@ -617,6 +768,7 @@
         piano.gain.gain.cancelScheduledValues(ctx.currentTime);
         piano.gain.gain.setTargetAtTime(on ? piano.volume : 0, ctx.currentTime, RAMP_S / 3);
         if (on) {
+          wantSamples();
           seekPiano(time());
           schedulePiano();
         } else {
@@ -631,6 +783,8 @@
       pressKey: function (midi, velocity) {
         if (!ctx) return false;
         if (ctx.state !== 'running') ctx.resume();
+        // The first key plays the simple piano; the recorded one takes over once it is in.
+        wantSamples();
         let now = ctx.currentTime;
         if (pressed[midi]) letGo(pressed[midi], now);
         pressed[midi] = strike(midi, velocity || 100, now, hand);
@@ -643,6 +797,14 @@
         if (!entry || !ctx) return;
         delete pressed[midi];
         letGo(entry, ctx.currentTime);
+      },
+
+      /**
+       * Load the recorded piano now, before a key is played (a keyboard was plugged in). Resolves
+       * true once it plays, false where the simple piano stays.
+       */
+      preparePiano: function () {
+        return wantSamples();
       },
 
       /** Whether the chords can be heard here at all. */
@@ -667,11 +829,18 @@
         if (shifter) shifter.port.close();
         shifter = null;
         pressed = {};
+        samples = null;
+        sampling = null;
         if (ctx) ctx.close();
         ctx = null;
       },
     };
   }
 
-  root.ChorderoStemAudio = { createStemPlayer: createStemPlayer, fetchBlob: fetchBlob };
+  root.ChorderoStemAudio = {
+    createStemPlayer: createStemPlayer,
+    fetchBlob: fetchBlob,
+    onsetOf: onsetOf,
+    nearestSample: nearestSample,
+  };
 })(this);

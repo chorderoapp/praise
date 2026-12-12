@@ -31,7 +31,11 @@
  * is read before it comes; every C is named (C3, C4). They fall with reduce motion on too — they are
  * the song itself — and only the glow and smooth scrolling are left out then. Its keys can be played
  * too, with a mouse or with fingers: a key sounds while it is held, lit in the accent colour, and a
- * finger slid along the keys plays each one it crosses. **Now playing**, under it, has a card for
+ * finger slid along the keys plays each one it crosses. **A keyboard plugged in** (USB MIDI, in a
+ * browser with Web MIDI) plays it as well, sustain pedal and all: "Connect a keyboard" under the
+ * rows asks the browser once, and later songs connect by themselves. Its keys light the same way,
+ * and the piano shows five octaves then, room for both hands. The sound is a recorded grand piano
+ * (credited under the rows, as its licence asks). **Now playing**, under the piano, has a card for
  * each instrument chosen with ▤: the chord its notes make and the keys pressed.
  *
  * **On the right, as tall as the player**, the lyrics with the chords over them; a song sent without
@@ -54,6 +58,7 @@
   let core = root.ChorderoInstrumentsCore;
   let audio = root.ChorderoStemAudio;
   let pianoKit = root.ChorderoPiano;
+  let midiKit = root.ChorderoMidi;
   let BUCKET = 'shared-stems';
   let LINK_SECONDS = 3600;
   let LIST_LIMIT = 200;
@@ -94,6 +99,25 @@
       root.localStorage.setItem(SPELLING_KEY, JSON.stringify(spelling));
     } catch (_error) {
       // A browser that keeps nothing still uses the choice until the page closes.
+    }
+  }
+
+  /** Whether a keyboard was last connected here: then the next song connects it by itself. */
+  let KEYBOARD_KEY = 'chordero.praise.keyboard';
+
+  function keyboardWanted() {
+    try {
+      return root.localStorage.getItem(KEYBOARD_KEY) === 'on';
+    } catch (_error) {
+      return false;
+    }
+  }
+
+  function saveKeyboardWanted(on) {
+    try {
+      root.localStorage.setItem(KEYBOARD_KEY, on ? 'on' : 'off');
+    } catch (_error) {
+      // Kept for this song only.
     }
   }
 
@@ -906,6 +930,125 @@
         },
       });
 
+      // A keyboard plugged in plays the piano (Web MIDI): the button connects it, shows what is
+      // plugged in, and lets it go. Where the browser has no MIDI (Safari) there is no button.
+      let plugged = { status: 'off', devices: [], stop: null };
+      /** The keys a plugged-in keyboard has sounding, held or kept by the pedal: pitch → true. */
+      let played = {};
+      let keyboardName = el('span', { class: 'keyboard-name' });
+      let keyboardButton =
+        midiKit && midiKit.supported() && player.canPlayPiano()
+          ? el(
+              'button',
+              {
+                type: 'button',
+                class: 'quiet keyboard-toggle',
+                'aria-pressed': 'false',
+                onclick: function () {
+                  if (plugged.status === 'on') disconnectKeyboard();
+                  else if (plugged.status !== 'asking') connectKeyboard();
+                },
+              },
+              [el('span', { class: 'dot', 'aria-hidden': 'true' }), keyboardName],
+            )
+          : null;
+
+      function paintKeyboard() {
+        if (!keyboardButton) return;
+        let on = plugged.status === 'on';
+        let live = on && plugged.devices.length > 0;
+        let text = 'Connect a keyboard';
+        let title = 'Play the piano from a MIDI keyboard plugged into this computer or phone';
+        if (plugged.status === 'asking') text = 'Connecting…';
+        else if (live) {
+          text = 'Keyboard: ' + plugged.devices.join(', ');
+          title = 'Playing the piano from ' + plugged.devices.join(' and ') + '. Tap to let it go.';
+        } else if (on) {
+          text = 'Plug in a keyboard';
+          title = 'Listening for a keyboard: plug one in by USB. Tap to stop listening.';
+        } else if (plugged.status === 'refused') {
+          text = 'Keyboard not allowed';
+          title =
+            'This browser was not allowed to use MIDI devices. Allow MIDI for this site in the ' +
+            'browser’s site settings, then tap again.';
+        }
+        keyboardName.textContent = text;
+        keyboardButton.title = title;
+        keyboardButton.disabled = plugged.status === 'asking';
+        keyboardButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+        keyboardButton.classList.toggle('live', live);
+      }
+
+      function connectKeyboard() {
+        plugged.status = 'asking';
+        paintKeyboard();
+        midiKit
+          .listen({
+            note: function (midi, velocity) {
+              player.pressKey(midi, velocity);
+            },
+            release: function (midi) {
+              player.releaseKey(midi);
+            },
+            sounding: function (notes) {
+              played = {};
+              notes.forEach(function (midi) {
+                played[midi] = true;
+              });
+              kick();
+            },
+            devices: function (names) {
+              plugged.devices = names;
+              paintKeyboard();
+            },
+          })
+          .then(
+            function (stop) {
+              if (!alive) {
+                stop();
+                return;
+              }
+              plugged.stop = stop;
+              plugged.status = 'on';
+              saveKeyboardWanted(true);
+              // The recorded piano, ready before the first key.
+              player.preparePiano();
+              paintKeyboard();
+              // More of the keyboard on screen, for the hands.
+              relayout();
+            },
+            function (error) {
+              console.warn('[instruments] no keyboard', error);
+              if (!alive) return;
+              plugged.status = 'refused';
+              paintKeyboard();
+            },
+          );
+      }
+
+      function disconnectKeyboard() {
+        if (plugged.stop) plugged.stop();
+        plugged = { status: 'off', devices: [], stop: null };
+        played = {};
+        saveKeyboardWanted(false);
+        paintKeyboard();
+        relayout();
+      }
+
+      let pianoCredit = player.canPlayPiano()
+        ? el('p', { class: 'facts piano-credit' }, [
+            el('span', {
+              text: 'Piano sound: Salamander Grand Piano by Alexander Holm, ',
+            }),
+            el('a', {
+              href: 'https://creativecommons.org/licenses/by/3.0/',
+              target: '_blank',
+              rel: 'noopener',
+              text: 'CC BY 3.0',
+            }),
+          ])
+        : null;
+
       let main = el(
         'div',
         { class: 'player-main' },
@@ -929,7 +1072,7 @@
             }),
           ),
           el('div', { class: 'player-foot' }, [
-            el('div', { class: 'foot-buttons' }, [allOn, lyricsButton]),
+            el('div', { class: 'foot-buttons' }, [allOn, lyricsButton, keyboardButton]),
             el('p', {
               class: 'facts keys-hint',
               text:
@@ -941,6 +1084,7 @@
                 ' switch the rows' +
                 (hasLyrics ? ' · L shows the ' + paneTitle.toLowerCase() : ''),
             }),
+            pianoCredit,
           ]),
         ].filter(Boolean),
       );
@@ -972,7 +1116,10 @@
             pitches.push(note.midi + transpose);
           });
         });
-        layout = core.keyboardLayout(core.fitRange(pitches, width, 3, 14), width);
+        // With a keyboard plugged in, five octaves where the width allows: room for both hands.
+        let octaves =
+          plugged.status === 'on' ? Math.max(3, Math.min(5, Math.floor(width / 98))) : 3;
+        layout = core.keyboardLayout(core.fitRange(pitches, width, octaves, 14), width);
         size.width = width;
         // The notes to come are what the piano is for, so they fall even with reduce motion on:
         // they are the song's content, as a video's picture is. Only the glow and smooth scrolling go.
@@ -1074,7 +1221,11 @@
         // its colour.
         let lit = {};
         Object.keys(hands).forEach(function (id) {
-          lit[core.clampToRange(hands[id], layout.range)] = colours.touch;
+          if (layout.byMidi[hands[id]]) lit[hands[id]] = colours.touch;
+        });
+        // A plugged-in keyboard's key off the keys shown still sounds; it is just not drawn.
+        Object.keys(played).forEach(function (midi) {
+          if (layout.byMidi[midi]) lit[midi] = colours.touch;
         });
         parts.forEach(function (part) {
           core.soundingAt(lead.parts[part], ms).forEach(function (midi) {
@@ -1438,7 +1589,17 @@
           player.releaseKey(hands[id]);
         });
         hands = {};
+        // Free the keyboard for other programs; the next song takes it again.
+        if (plugged.stop) plugged.stop();
       });
+
+      // A keyboard connected for an earlier song connects again by itself, where the browser
+      // already allows it: nothing is asked.
+      if (keyboardButton && keyboardWanted()) {
+        midiKit.alreadyAllowed().then(function (allowed) {
+          if (allowed && alive && plugged.status === 'off') connectKeyboard();
+        });
+      }
 
       let resized = null;
       function onResize() {
@@ -1470,6 +1631,7 @@
       paintPlay();
       paintSpeed();
       paintTranspose();
+      paintKeyboard();
       // Lays the piano out too, beside the words when they are open.
       paintLyricsPane();
     }
