@@ -5,7 +5,8 @@
  *   <audio> per pitched stem (a blob URL: the whole file, downloaded first)
  *      └─ MediaElementSource ─ Gain (its volume, or 0 when off; 15 ms ramp) ─ pitched ─ transpose ─┐
  *   <audio> drums ─ MediaElementSource ─ Gain ─ Delay (as late as the transpose) ────────────────┼─ master
- *   the chords' piano: oscillators, scheduled ahead, moved by the transpose ─ Gain ─────────────┘
+ *   the chords' piano: oscillators, scheduled ahead, moved by the transpose ─ Gain ─────────────┤
+ *   a key pressed on the page's piano: the same voice, held while the key is ─ Gain ────────────┘
  *
  * **Why <audio> and not decoded buffers:** decoding six four-minute stems takes ~500 MB, which a
  * phone's browser does not survive; an <audio> element keeps its file compressed (~8 MB) and decodes
@@ -26,6 +27,10 @@
  * moved: a drum has no key) go through a delay as long, the piano is scheduled that much later, and
  * the clock tells what is heard, not what the elements are playing. A browser without AudioWorklet
  * has no transpose, as an app build without the pitch patch has none.
+ *
+ * **The page's piano can be played** (`pressKey`, `releaseKey`): the chords' piano's voice, sounding
+ * at once — not held back like the song, since it is played now — and for as long as the key is
+ * held, dying away slowly as a piano's string does.
  *
  * Without Web Audio (very old browsers) the elements' own volume and mute do it, and there is no
  * piano.
@@ -116,6 +121,9 @@
     let pitched = null;
     let held = null;
     let shifter = null;
+    /** The keys pressed on the page's piano, and where they sound. */
+    let hand = null;
+    let pressed = {};
     /** Seconds the transpose holds everything back, and where it stands. */
     let latency = 0;
     let transpose = 0;
@@ -174,20 +182,23 @@
 
     // --- the chords' piano ---------------------------------------------------------------------
 
-    function voice(midi, velocity, when, length) {
+    /**
+     * A piano note from `when` into `into`, sounding until `letGo`: struck, falling back at once,
+     * then dying away slowly, as a piano's string does.
+     */
+    function strike(midi, velocity, when, into) {
       let frequency = 440 * Math.pow(2, (midi - 69) / 12);
       let peak = 0.11 * Math.max(0.15, velocity / 127);
-      let end = when + Math.max(0.12, length);
       let out = ctx.createGain();
       out.gain.setValueAtTime(0, when);
       out.gain.linearRampToValueAtTime(peak, when + 0.006);
       out.gain.setTargetAtTime(peak * 0.32, when + 0.006, 0.4);
-      out.gain.setTargetAtTime(0, end, 0.1);
+      out.gain.setTargetAtTime(0, when + 0.8, 3);
       let tone = ctx.createBiquadFilter();
       tone.type = 'lowpass';
       tone.frequency.value = Math.min(9000, frequency * 7);
       tone.connect(out);
-      out.connect(piano.gain);
+      out.connect(into);
       let oscillators = [
         [1, 1, 'triangle'],
         [2, 0.35, 'sine'],
@@ -201,13 +212,31 @@
         osc.connect(level);
         level.connect(tone);
         osc.start(when);
-        osc.stop(end + 0.6);
         return osc;
       });
-      let entry = { out: out, oscillators: oscillators, end: end + 0.6 };
-      piano.voices.push(entry);
+      let entry = { out: out, oscillators: oscillators };
       oscillators[0].onended = function () {
         out.disconnect();
+      };
+      return entry;
+    }
+
+    /** Let a note go at `at`: it dies away in a moment, and its oscillators stop. */
+    function letGo(entry, at) {
+      entry.out.gain.cancelScheduledValues(at);
+      entry.out.gain.setTargetAtTime(0, at, 0.1);
+      entry.oscillators.forEach(function (osc) {
+        osc.stop(at + 0.6);
+      });
+    }
+
+    /** One of the chords' piano's notes, `length` seconds long. */
+    function voice(midi, velocity, when, length) {
+      let entry = strike(midi, velocity, when, piano.gain);
+      letGo(entry, when + Math.max(0.12, length));
+      piano.voices.push(entry);
+      entry.oscillators[0].onended = function () {
+        entry.out.disconnect();
         piano.voices = piano.voices.filter(function (other) {
           return other !== entry;
         });
@@ -385,6 +414,18 @@
           piano.gain = ctx.createGain();
           piano.gain.gain.value = 0;
           piano.gain.connect(master);
+          // Played by hand, so a little louder than the chords under the band; a limiter after it,
+          // so ten fingers at once do not clip.
+          hand = ctx.createGain();
+          hand.gain.value = 1.6;
+          let limiter = ctx.createDynamicsCompressor();
+          limiter.threshold.value = -8;
+          limiter.knee.value = 6;
+          limiter.ratio.value = 12;
+          limiter.attack.value = 0.003;
+          limiter.release.value = 0.25;
+          hand.connect(limiter);
+          limiter.connect(master);
           pitched = ctx.createGain();
           held = ctx.createDelay(1);
           held.connect(master);
@@ -583,6 +624,27 @@
         }
       },
 
+      /**
+       * Sound a key pressed on the page's piano (`midi`, `velocity` 1–127) at once, until
+       * `releaseKey`. The same key pressed again is struck again. False where nothing can sound.
+       */
+      pressKey: function (midi, velocity) {
+        if (!ctx) return false;
+        if (ctx.state !== 'running') ctx.resume();
+        let now = ctx.currentTime;
+        if (pressed[midi]) letGo(pressed[midi], now);
+        pressed[midi] = strike(midi, velocity || 100, now, hand);
+        return true;
+      },
+
+      /** A key on the page's piano let go: it dies away. */
+      releaseKey: function (midi) {
+        let entry = pressed[midi];
+        if (!entry || !ctx) return;
+        delete pressed[midi];
+        letGo(entry, ctx.currentTime);
+      },
+
       /** Whether the chords can be heard here at all. */
       canPlayPiano: function () {
         return Boolean(AudioContextType);
@@ -604,6 +666,7 @@
         endedListeners = [];
         if (shifter) shifter.port.close();
         shifter = null;
+        pressed = {};
         if (ctx) ctx.close();
         ctx = null;
       },

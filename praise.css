@@ -506,6 +506,15 @@ button:disabled {
 .piano {
   display: block;
   width: 100%;
+  /* Its keys are played: a finger on them plays, it does not select or zoom. The roll still scrolls. */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.piano.over-key {
+  cursor: pointer;
 }
 
 .stage-empty {

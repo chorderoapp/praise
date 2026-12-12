@@ -16,6 +16,9 @@
  * Over the keys, the notes to come fall onto them (`drawFallingNote`): rounded bars in the
  * instrument's colour, each with its note's name, so the next key to press is read before it comes.
  * Every C says which one it is (C3, C4 — middle C is C4, as in the app).
+ *
+ * The keys can be played (`keyAt`): a point on the keyboard is the key drawn there — a black key
+ * wherever one is drawn, being on top, and a white key below and between them.
  */
 (function (root) {
   'use strict';
@@ -81,6 +84,29 @@
       blackLength: blackLength,
       blackFront: Math.max(2.5, blackLength * 0.1),
     };
+  }
+
+  /**
+   * The key under a point of a keyboard `height` tall, laid out as `layout`: `x` from its left,
+   * `y` from its top (the felt). Its pitch, or null off the keys. A black key wins where it is
+   * drawn, as it lies over the white ones.
+   */
+  function keyAt(layout, height, x, y) {
+    if (!layout || height <= 0) return null;
+    let m = metrics(height);
+    if (y < m.felt || y > height || x < 0) return null;
+    let keys = layout.keys;
+    if (y <= m.felt + m.blackLength) {
+      for (let i = 0; i < keys.length; i += 1) {
+        let key = keys[i];
+        if (key.black && x >= key.x && x < key.x + key.width) return key.midi;
+      }
+    }
+    for (let i = 0; i < keys.length; i += 1) {
+      let key = keys[i];
+      if (!key.black && x >= key.x && x < key.x + key.width) return key.midi;
+    }
+    return null;
   }
 
   /** A rectangle with its bottom corners rounded. */
@@ -430,6 +456,7 @@
     drawFallingNote: drawFallingNote,
     letterOf: letterOf,
     labelSize: labelSize,
+    keyAt: keyAt,
   };
 
   if (typeof module === 'object' && module.exports) {

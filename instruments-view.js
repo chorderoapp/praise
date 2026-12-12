@@ -29,8 +29,10 @@
  *
  * **The piano** shows the notes to come falling onto their keys, each with its name, so the next key
  * is read before it comes; every C is named (C3, C4). They fall with reduce motion on too — they are
- * the song itself — and only the glow and smooth scrolling are left out then. **Now playing**, under
- * it, has a card for each instrument chosen with ▤: the chord its notes make and the keys pressed.
+ * the song itself — and only the glow and smooth scrolling are left out then. Its keys can be played
+ * too, with a mouse or with fingers: a key sounds while it is held, lit in the accent colour, and a
+ * finger slid along the keys plays each one it crosses. **Now playing**, under it, has a card for
+ * each instrument chosen with ▤: the chord its notes make and the keys pressed.
  *
  * **On the right, as tall as the player**, the lyrics with the chords over them; a song sent without
  * words shows its chords as a chart there instead. Open from the start; Lyrics, L or its ✕ show and
@@ -126,6 +128,8 @@
       line: read('--roll-line', '#3a342c'),
       body: read('--piano-body', '#17120e'),
       felt: read('--felt', '#6b1d22'),
+      // A key pressed by hand, on the page or on a keyboard plugged in.
+      touch: read('--accent', '#c26a12'),
     };
   }
 
@@ -929,6 +933,7 @@
             el('p', {
               class: 'facts keys-hint',
               text:
+                'Click the piano’s keys to play them · ' +
                 'Space plays or pauses · ← → move 5 seconds · − + change the speed · ' +
                 (canTranspose ? '[ ] transpose · ' : '') +
                 '1–' +
@@ -948,6 +953,8 @@
       let frame = null;
       let lastChord = null;
       let lastSecond = -1;
+      /** The keys held down on the page's piano: a pointer's id → the key's pitch. */
+      let hands = {};
 
       function shownParts() {
         return rows.filter(function (part) {
@@ -991,7 +998,8 @@
               : 'This song’s notes were not sent from the app, so the piano has nothing to show.';
         canvas.setAttribute(
           'aria-label',
-          names.length > 0 ? 'A piano playing the ' + names.join(', ').toLowerCase() : 'A piano',
+          (names.length > 0 ? 'A piano playing the ' + names.join(', ').toLowerCase() : 'A piano') +
+            '. Its keys can be played with a mouse or a finger.',
         );
         kick();
       }
@@ -1062,8 +1070,12 @@
           blacks.forEach(drawFalling);
         }
 
-        // Keys: the first instrument shown lights a key in its colour.
+        // Keys: one pressed by hand shows first, then the first instrument shown lights a key in
+        // its colour.
         let lit = {};
+        Object.keys(hands).forEach(function (id) {
+          lit[core.clampToRange(hands[id], layout.range)] = colours.touch;
+        });
         parts.forEach(function (part) {
           core.soundingAt(lead.parts[part], ms).forEach(function (midi) {
             let at = core.clampToRange(midi + transpose, layout.range);
@@ -1344,6 +1356,88 @@
       document.addEventListener('keydown', onKey);
       teardown.push(function () {
         document.removeEventListener('keydown', onKey);
+      });
+
+      // --- the piano, played by hand ---------------------------------------------------------
+      // A key clicked or touched sounds until it is let go, and a finger slid along the keys plays
+      // each one it crosses, as on a real piano. Every finger is its own pointer.
+
+      /** The key under a pointer event, or null. */
+      function keyUnder(event) {
+        if (!layout) return null;
+        let box = canvas.getBoundingClientRect();
+        return pianoKit.keyAt(
+          layout,
+          size.keys,
+          event.clientX - box.left,
+          event.clientY - box.top - size.roll,
+        );
+      }
+
+      function anyHandOn(midi) {
+        return Object.keys(hands).some(function (id) {
+          return hands[id] === midi;
+        });
+      }
+
+      function press(id, midi) {
+        hands[id] = midi;
+        player.pressKey(midi, 100);
+        kick();
+      }
+
+      function lift(id) {
+        if (!(id in hands)) return;
+        let midi = hands[id];
+        delete hands[id];
+        // Two fingers on one key: it sounds until the last lets go.
+        if (!anyHandOn(midi)) player.releaseKey(midi);
+        kick();
+      }
+
+      function onPointerDown(event) {
+        if (event.button !== 0) return;
+        let midi = keyUnder(event);
+        if (midi === null) return;
+        event.preventDefault();
+        if (canvas.setPointerCapture) canvas.setPointerCapture(event.pointerId);
+        press(event.pointerId, midi);
+      }
+
+      function onPointerMove(event) {
+        let midi = keyUnder(event);
+        canvas.classList.toggle('over-key', midi !== null);
+        if (!(event.pointerId in hands)) return;
+        if (midi === hands[event.pointerId]) return;
+        lift(event.pointerId);
+        if (midi !== null) press(event.pointerId, midi);
+      }
+
+      function onPointerUp(event) {
+        lift(event.pointerId);
+      }
+
+      function onPointerLeave() {
+        canvas.classList.remove('over-key');
+      }
+
+      function onContextMenu(event) {
+        // A long press on a key plays it, not the browser's menu.
+        if (keyUnder(event) !== null) event.preventDefault();
+      }
+
+      canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('pointermove', onPointerMove);
+      canvas.addEventListener('pointerup', onPointerUp);
+      canvas.addEventListener('pointercancel', onPointerUp);
+      canvas.addEventListener('lostpointercapture', onPointerUp);
+      canvas.addEventListener('pointerleave', onPointerLeave);
+      canvas.addEventListener('contextmenu', onContextMenu);
+      teardown.push(function () {
+        Object.keys(hands).forEach(function (id) {
+          player.releaseKey(hands[id]);
+        });
+        hands = {};
       });
 
       let resized = null;
