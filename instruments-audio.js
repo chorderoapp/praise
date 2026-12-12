@@ -2,9 +2,10 @@
  * The Instruments tab's sound: a shared song's stems played together, each switched on and off, and
  * the song's chords played on a small piano of the page's own.
  *
- *   <audio> per stem (a blob URL: the whole file, downloaded first)
- *      └─ MediaElementSource ─ Gain (its volume, or 0 when off; a 15 ms ramp: no click) ─┐
- *   the chords' piano: oscillators, scheduled ahead ─ Gain (its volume, or 0) ───────┼─ master
+ *   <audio> per pitched stem (a blob URL: the whole file, downloaded first)
+ *      └─ MediaElementSource ─ Gain (its volume, or 0 when off; 15 ms ramp) ─ pitched ─ transpose ─┐
+ *   <audio> drums ─ MediaElementSource ─ Gain ─ Delay (as late as the transpose) ────────────────┼─ master
+ *   the chords' piano: oscillators, scheduled ahead, moved by the transpose ─ Gain ─────────────┘
  *
  * **Why <audio> and not decoded buffers:** decoding six four-minute stems takes ~500 MB, which a
  * phone's browser does not survive; an <audio> element keeps its file compressed (~8 MB) and decodes
@@ -19,6 +20,13 @@
  * **Speed** (`setRate`) is every element's `playbackRate`, with its pitch kept (`preservesPitch`):
  * the clock runs at the same rate, and the piano's notes are scheduled and held that much longer.
  *
+ * **Transpose** (`setTranspose`, six semitones each way, as in the app) moves the pitched stems in
+ * an AudioWorklet of the page's own (`instruments-shift.js`) and the piano's notes by as many
+ * semitones. The worklet is always `SHIFT_FRAME` samples late, moved or not, so the drums (never
+ * moved: a drum has no key) go through a delay as long, the piano is scheduled that much later, and
+ * the clock tells what is heard, not what the elements are playing. A browser without AudioWorklet
+ * has no transpose, as an app build without the pitch patch has none.
+ *
  * Without Web Audio (very old browsers) the elements' own volume and mute do it, and there is no
  * piano.
  */
@@ -31,6 +39,10 @@
   let AHEAD_S = 0.15;
   let RAMP_S = 0.015;
   let READY_TIMEOUT_MS = 15000;
+  /** The worklet, its name, and how late it is in samples: `FRAME` in `instruments-shift.js`. */
+  let SHIFT_URL = 'instruments-shift.js';
+  let SHIFT_NAME = 'chordero-transpose';
+  let SHIFT_FRAME = 2048;
 
   /**
    * The whole file at `url`, with progress: `onProgress(received, total)`. A Blob, so the audio
@@ -100,6 +112,15 @@
     let AudioContextType = root.AudioContext || root.webkitAudioContext;
     let ctx = null;
     let master = null;
+    /** The pitched stems meet here, then go through the transpose; the drums through `held`. */
+    let pitched = null;
+    let held = null;
+    let shifter = null;
+    /** Seconds the transpose holds everything back, and where it stands. */
+    let latency = 0;
+    let transpose = 0;
+    /** Where the last play began: nothing earlier is heard until it is played again. */
+    let startedAt = 0;
     let tracks = [];
     let piano = { notes: [], gain: null, on: false, volume: 1, next: 0, voices: [] };
     let playing = false;
@@ -124,12 +145,25 @@
       if (lead) anchor = { song: lead.currentTime, ctx: audioNow() };
     }
 
-    /** Where the song is, in seconds, smoothly. */
+    /** Where the elements are, in seconds, smoothly: what goes into the sound now. */
+    function fedTime() {
+      let lead = first();
+      if (!lead) return 0;
+      if (!playing) return lead.currentTime;
+      return anchor.song + (audioNow() - anchor.ctx) * rate;
+    }
+
+    /** What is heard now: the elements' place, less what the transpose holds back. */
+    function heardTime() {
+      return fedTime() - (playing ? latency * rate : 0);
+    }
+
+    /** Where the song is, as heard, in seconds, smoothly: what the page draws by. */
     function time() {
       let lead = first();
       if (!lead) return 0;
       if (!playing) return lead.currentTime;
-      let at = anchor.song + (audioNow() - anchor.ctx) * rate;
+      let at = Math.max(startedAt, heardTime());
       return Math.min(at, lead.duration || at);
     }
 
@@ -212,13 +246,15 @@
 
     function schedulePiano() {
       if (!ctx || !playing || !piano.on || piano.notes.length === 0) return;
-      let song = time();
+      // Timed by what is heard, so the piano comes as late as the transposed stems.
+      let song = heardTime();
       let until = (song + AHEAD_S * rate) * 1000;
       let now = audioNow();
       while (piano.next < piano.notes.length && piano.notes[piano.next].start < until) {
         let note = piano.notes[piano.next];
         let when = now + Math.max(0, note.start / 1000 - song) / rate;
-        voice(note.midi, note.velocity, when, (note.end - note.start) / 1000 / rate);
+        let midi = Math.max(0, Math.min(127, note.midi + transpose));
+        voice(midi, note.velocity, when, (note.end - note.start) / 1000 / rate);
         piano.next += 1;
       }
     }
@@ -236,10 +272,9 @@
       check.reseek.forEach(function (index) {
         tracks[index + 1].element.currentTime = lead.currentTime;
       });
-      if (Math.abs(time() - lead.currentTime) > 0.05) reanchor();
+      if (Math.abs(fedTime() - lead.currentTime) > 0.05) reanchor();
     }
 
-    /** The element plays at the player's speed, its pitch kept. */
     /** A stem at its volume when heard, silent when not: faded, so there is no click. */
     function level(track) {
       let target = track.on ? track.volume : 0;
@@ -283,7 +318,8 @@
       unlocked = true;
       strikes = [];
       reanchor();
-      seekPiano(time());
+      startedAt = anchor.song;
+      seekPiano(startedAt);
       startTimers();
       schedulePiano();
     }
@@ -311,12 +347,37 @@
       );
     }
 
+    /** The transpose's worklet, or null where there is none (or it would not load). */
+    function loadShifter() {
+      if (!ctx.audioWorklet || typeof root.AudioWorkletNode !== 'function') {
+        return Promise.resolve(null);
+      }
+      return ctx.audioWorklet
+        .addModule(SHIFT_URL)
+        .then(function () {
+          return new root.AudioWorkletNode(ctx, SHIFT_NAME, {
+            numberOfInputs: 1,
+            numberOfOutputs: 1,
+            outputChannelCount: [2],
+            channelCount: 2,
+            channelCountMode: 'explicit',
+            channelInterpretation: 'speakers',
+          });
+        })
+        .catch(function (error) {
+          // A song left while it was opening closes its context, and the load with it: not worth a word.
+          if (ctx) console.warn('[instruments] no transpose in this browser', error);
+          return null;
+        });
+    }
+
     return {
       /**
        * The stems, as blob URLs, in order: the first is the one the others follow. Resolves once
        * every one can play.
        */
       load: function (parts) {
+        let wired = Promise.resolve();
         if (AudioContextType) {
           ctx = new AudioContextType();
           master = ctx.createGain();
@@ -324,6 +385,21 @@
           piano.gain = ctx.createGain();
           piano.gain.gain.value = 0;
           piano.gain.connect(master);
+          pitched = ctx.createGain();
+          held = ctx.createDelay(1);
+          held.connect(master);
+          wired = loadShifter().then(function (node) {
+            if (!ctx) return;
+            if (node === null) {
+              pitched.connect(master);
+              return;
+            }
+            shifter = node;
+            latency = SHIFT_FRAME / ctx.sampleRate;
+            held.delayTime.value = latency;
+            pitched.connect(shifter);
+            shifter.connect(master);
+          });
         }
         tracks = parts.map(function (part) {
           let element = new Audio();
@@ -335,7 +411,8 @@
             let source = ctx.createMediaElementSource(element);
             gain = ctx.createGain();
             source.connect(gain);
-            gain.connect(master);
+            // A drum has no key: never moved, only held back as long as the moved ones.
+            gain.connect(part.name === 'drums' ? held : pitched);
           }
           return { name: part.name, element: element, gain: gain, on: true, volume: 1 };
         });
@@ -352,11 +429,13 @@
             });
           });
         }
-        return Promise.all(
-          tracks.map(function (track) {
-            return whenReady(track.element);
-          }),
-        );
+        return wired.then(function () {
+          return Promise.all(
+            tracks.map(function (track) {
+              return whenReady(track.element);
+            }),
+          );
+        });
       },
 
       play: function () {
@@ -414,7 +493,7 @@
       setRate: function (next) {
         let clamped = Math.min(core.RATE_MAX, Math.max(core.RATE_MIN, next));
         if (!(clamped > 0) || clamped === rate) return;
-        let at = time();
+        let at = fedTime();
         rate = clamped;
         tracks.forEach(function (track) {
           applyRate(track.element);
@@ -423,12 +502,37 @@
         anchor = { song: at, ctx: audioNow() };
         // The notes already queued were timed for the old speed.
         hushPiano();
-        seekPiano(at);
+        seekPiano(heardTime());
         schedulePiano();
       },
 
       rate: function () {
         return rate;
+      },
+
+      /**
+       * Move the pitched stems and the piano by `semitones` (six each way), the speed kept. The
+       * piano's notes already queued are played again in the new key.
+       */
+      setTranspose: function (semitones) {
+        if (!shifter) return;
+        let value = core.clampTranspose(semitones);
+        if (value === transpose) return;
+        transpose = value;
+        shifter.port.postMessage({ semitones: value });
+        if (!playing) return;
+        hushPiano();
+        seekPiano(heardTime());
+        schedulePiano();
+      },
+
+      transpose: function () {
+        return transpose;
+      },
+
+      /** Whether this browser can transpose. */
+      canTranspose: function () {
+        return shifter !== null;
       },
       time: time,
       duration: duration,
@@ -498,6 +602,8 @@
         });
         tracks = [];
         endedListeners = [];
+        if (shifter) shifter.port.close();
+        shifter = null;
         if (ctx) ctx.close();
         ctx = null;
       },

@@ -836,6 +836,15 @@ button:disabled {
   gap: 10px;
 }
 
+/* The transpose and the speed, side by side at the transport's end. */
+.transport-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 18px;
+}
+
 .speed {
   display: inline-flex;
   align-items: center;
@@ -857,6 +866,20 @@ button:disabled {
   min-width: 64px;
   padding: 0 8px;
   font-variant-numeric: tabular-nums;
+}
+
+/* Out of the song's own key: said in the accent, as the app does. */
+.speed-value.moved {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+  border-color: transparent;
+  font-weight: 700;
+}
+
+.transpose .speed-label {
+  min-width: 52px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .transport .seek {
@@ -1056,7 +1079,7 @@ button:disabled {
     grid-template-columns: auto 1fr auto auto auto;
   }
 
-  /* The speed gets a line of its own, under the seek bar. */
+  /* The transpose and the speed get a line of their own, under the seek bar. */
   .transport {
     grid-template-columns: auto auto auto 1fr;
   }
@@ -1065,9 +1088,9 @@ button:disabled {
     order: 1;
   }
 
-  .speed {
+  .transport-tools {
     grid-column: 1 / -1;
-    justify-self: end;
+    justify-content: space-between;
     order: 2;
   }
 }

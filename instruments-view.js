@@ -11,7 +11,7 @@
  *   ┌ Now playing ─────────────── ✕ ┐  │ Em              C           │
  *   │ ● Guitar  D  │ ● Vocals  A4   │  │ Every breath a quiet song   │
  *   └────────────────────────────────┘  │                             │
- *   [⏪] [▶] [⏩]  1:12 / 4:35  Speed [−] 100% [+] │   as tall as the player     │
+ *   [⏪][▶][⏩] 1:12 / 4:35  Key A [−] +2 [+]  Speed [−] 100% [+] │ as tall as the player │
  *   ● Vocals [on] 🎹 ▤  🔊 ────●── 80%           │                             │
  *   [All instruments on] [Lyrics]                 └─────────────────────────────┘
  *
@@ -20,6 +20,12 @@
  * instrument heard at 100% and the chords shown, so the first thing seen is the piano playing the
  * chords; the chords' own piano is not heard until it is switched on, since the band plays them.
  * Speed keeps the pitch; every song starts at 100%.
+ *
+ * **Transpose** moves the song by semitones, six each way as in the app's player: the sound itself
+ * (the pitched instruments and the chords' piano; never the drums), and with it everything drawn
+ * from it — the key, the chords in the lyrics, the strip and Now playing, the falling notes and the
+ * keys lit. The chords are spelled for the key they land in, then as chosen (the app's rule). Every
+ * song starts in its own key. A browser that cannot move the sound has no transpose.
  *
  * **The piano** shows the notes to come falling onto their keys, each with its name, so the next key
  * is read before it comes; every C is named (C3, C4). They fall with reduce motion on too — they are
@@ -360,6 +366,10 @@
       // Open from the start: the words and chords are what the team reads.
       switches.lyrics = hasLyrics;
       let spelling = loadSpelling();
+      // Semitones from the song's own key; every song opens in it, as in the app.
+      let transpose = 0;
+      let canTranspose = player.canTranspose();
+      let songKey = lead && lead.key ? lead.key : null;
       let colours = palette();
       let motion = !reducedMotion();
 
@@ -367,12 +377,29 @@
       let left = core.daysLeft(row.expires_at, Date.now());
       function paintFacts() {
         let extra = [];
-        if (lead && lead.key) extra.push('Key ' + core.respellChord(lead.key, spelling));
+        if (songKey) {
+          extra.push(
+            'Key ' +
+              core.keyIn(songKey, transpose, spelling) +
+              (transpose === 0
+                ? ''
+                : ' (' +
+                  core.transposeLabel(transpose) +
+                  ' from ' +
+                  core.keyIn(songKey, 0, spelling) +
+                  ')'),
+          );
+        }
         if (lead && lead.bpm) extra.push(lead.bpm + ' bpm');
         if (left) extra.push(left);
         facts.textContent = [baseFacts].concat(extra).filter(Boolean).join(' · ');
       }
       paintFacts();
+
+      /** One of the song's chords as shown: in the key chosen, spelled as chosen. */
+      function songChord(name) {
+        return core.chordIn(name, transpose, songKey, spelling);
+      }
 
       if (lead && lead.parts.chords) player.setPianoNotes(lead.parts.chords.notes);
       rows.forEach(function (part) {
@@ -446,7 +473,7 @@
           pieces: line.pieces.map(function (piece) {
             return {
               text: piece.text,
-              chord: piece.chord ? core.respellChord(piece.chord, spelling) : null,
+              chord: piece.chord ? core.chordIn(piece.chord, transpose, songKey, spelling) : null,
             };
           }),
           chords: line.chords,
@@ -564,6 +591,7 @@
         paintSpelling();
         buildLyricList();
         paintFacts();
+        paintTranspose();
         lastChord = null;
         cards.forEach(function (view) {
           view.last = null;
@@ -652,6 +680,32 @@
         speedValue,
         faster,
       ]);
+      let lower = el('button', {
+        type: 'button',
+        class: 'quiet round',
+        'aria-label': 'Transpose down a semitone',
+        text: '−',
+      });
+      let higher = el('button', {
+        type: 'button',
+        class: 'quiet round',
+        'aria-label': 'Transpose up a semitone',
+        text: '+',
+      });
+      let transposeValue = el('button', {
+        type: 'button',
+        class: 'quiet speed-value',
+        title: 'Back to the original key',
+      });
+      let keyLabel = el('span', { class: 'speed-label' });
+      let transposer = canTranspose
+        ? el('div', { class: 'speed transpose', role: 'group', 'aria-label': 'Transpose' }, [
+            keyLabel,
+            lower,
+            transposeValue,
+            higher,
+          ])
+        : null;
 
       // The rows.
       let rowViews = rows.map(function (part, index) {
@@ -860,7 +914,7 @@
             playButton,
             aheadButton,
             clock,
-            speed,
+            el('div', { class: 'transport-tools' }, [transposer, speed].filter(Boolean)),
             seekBar,
           ]),
           el(
@@ -875,7 +929,9 @@
             el('p', {
               class: 'facts keys-hint',
               text:
-                'Space plays or pauses · ← → move 5 seconds · − + change the speed · 1–' +
+                'Space plays or pauses · ← → move 5 seconds · − + change the speed · ' +
+                (canTranspose ? '[ ] transpose · ' : '') +
+                '1–' +
                 rows.length +
                 ' switch the rows' +
                 (hasLyrics ? ' · L shows the ' + paneTitle.toLowerCase() : ''),
@@ -906,7 +962,7 @@
         let pitches = [];
         shownParts().forEach(function (part) {
           lead.parts[part].notes.forEach(function (note) {
-            pitches.push(note.midi);
+            pitches.push(note.midi + transpose);
           });
         });
         layout = core.keyboardLayout(core.fitRange(pitches, width, 3, 14), width);
@@ -983,14 +1039,22 @@
           parts.forEach(function (part) {
             let colour = colours.notes[part];
             core.notesBetween(lead.parts[part], ms, ms + core.VISIBLE_MS).forEach(function (note) {
-              let key = layout.byMidi[core.clampToRange(note.midi, layout.range)];
+              let midi = note.midi + transpose;
+              let key = layout.byMidi[core.clampToRange(midi, layout.range)];
               if (!key) return;
               let bottom = rollHeight - ((note.start - ms) / core.VISIBLE_MS) * rollHeight;
               let top = rollHeight - ((note.end - ms) / core.VISIBLE_MS) * rollHeight;
               bottom = Math.min(rollHeight, bottom);
               top = Math.max(0, top);
               if (bottom - top < 1) return;
-              let falling = [key, top, bottom, colour, note.velocity, names[note.midi % 12]];
+              let falling = [
+                key,
+                top,
+                bottom,
+                colour,
+                note.velocity,
+                names[core.pitchClassOf(midi)],
+              ];
               if (key.black) blacks.push(falling);
               else drawFalling(falling);
             });
@@ -1002,7 +1066,7 @@
         let lit = {};
         parts.forEach(function (part) {
           core.soundingAt(lead.parts[part], ms).forEach(function (midi) {
-            let at = core.clampToRange(midi, layout.range);
+            let at = core.clampToRange(midi + transpose, layout.range);
             if (!lit[at]) lit[at] = colours.notes[part];
           });
         });
@@ -1020,34 +1084,37 @@
       function paintPanel(ms) {
         cards.forEach(function (view) {
           let now = core.playingAt(lead.parts[view.part], ms);
-          let chord = now.chord === null ? null : core.respellChord(now.chord, spelling);
+          let pitches = now.pitches.map(function (midi) {
+            return midi + transpose;
+          });
+          let chord = now.chord === null ? null : core.notesChordIn(now.chord, transpose, spelling);
           let next = '';
           if (view.part === 'chords' && lead.chords.length > 0) {
             let timeline = core.chordNow(lead.chords, ms);
-            chord = timeline.now ? core.respellChord(timeline.now.name, spelling) : null;
-            next = timeline.next ? 'next ' + core.respellChord(timeline.next.name, spelling) : '';
+            chord = timeline.now ? songChord(timeline.now.name) : null;
+            next = timeline.next ? 'next ' + songChord(timeline.next.name) : '';
           }
           // One note alone (a voice, a bass line) is shown as the note.
-          if (chord === null && now.pitches.length === 1) {
-            chord = core.noteName(now.pitches[0], spelling);
+          if (chord === null && pitches.length === 1) {
+            chord = core.noteName(pitches[0], spelling);
           }
-          let key = (chord || '') + '|' + next + '|' + now.pitches.join(',');
+          let key = (chord || '') + '|' + next + '|' + pitches.join(',');
           if (key === view.last) return;
           view.last = key;
           view.chord.textContent = chord || '–';
           view.next.textContent = next;
           // One note is already the big name; none is said once.
           view.notes.textContent =
-            now.pitches.length === 0
+            pitches.length === 0
               ? 'Not playing'
-              : now.pitches.length === 1
+              : pitches.length === 1
                 ? ''
-                : now.pitches
+                : pitches
                     .map(function (midi) {
                       return core.noteName(midi, spelling);
                     })
                     .join(' · ');
-          pianoKit.drawMini(view.keys, now.pitches, colours.parts[view.part], colours, core);
+          pianoKit.drawMini(view.keys, pitches, colours.parts[view.part], colours, core);
         });
       }
 
@@ -1089,8 +1156,8 @@
       function paintStrip(ms) {
         if (!strip) return;
         let chord = core.chordNow(lead.chords, ms);
-        let name = chord.now ? core.respellChord(chord.now.name, spelling) : '–';
-        let next = chord.next ? core.respellChord(chord.next.name, spelling) : '';
+        let name = chord.now ? songChord(chord.now.name) : '–';
+        let next = chord.next ? songChord(chord.next.name) : '';
         if (name !== lastChord) {
           chordNow.textContent = name;
           lastChord = name;
@@ -1180,6 +1247,48 @@
         kick();
       }
 
+      function paintTranspose() {
+        if (!transposer) return;
+        keyLabel.textContent = songKey
+          ? 'Key ' + core.keyIn(songKey, transpose, spelling)
+          : 'Transpose';
+        transposeValue.textContent = core.transposeLabel(transpose);
+        transposeValue.setAttribute(
+          'aria-label',
+          transpose === 0
+            ? 'Transpose: original key'
+            : 'Transpose: ' + core.transposeWords(transpose) + '. Tap for the original key.',
+        );
+        transposeValue.classList.toggle('moved', transpose !== 0);
+        lower.disabled = transpose <= -core.TRANSPOSE_MAX;
+        higher.disabled = transpose >= core.TRANSPOSE_MAX;
+      }
+
+      /** The song `semitones` from its own key: the sound, and everything drawn from it. */
+      function setTranspose(semitones) {
+        if (!canTranspose) return;
+        let value = core.clampTranspose(semitones);
+        if (value === transpose) return;
+        transpose = value;
+        player.setTranspose(value);
+        paintTranspose();
+        paintFacts();
+        buildLyricList();
+        lastChord = null;
+        // The notes fall onto other keys now, maybe past the keyboard's ends: laid out again.
+        relayout();
+      }
+
+      lower.addEventListener('click', function () {
+        setTranspose(transpose - 1);
+      });
+      higher.addEventListener('click', function () {
+        setTranspose(transpose + 1);
+      });
+      transposeValue.addEventListener('click', function () {
+        setTranspose(0);
+      });
+
       slower.addEventListener('click', function () {
         setRate(core.stepRate(player.rate(), -1));
       });
@@ -1227,6 +1336,7 @@
         if (action.action === 'toggle') toggle();
         else if (action.action === 'seek') seekBy(action.by);
         else if (action.action === 'rate') setRate(core.stepRate(player.rate(), action.by));
+        else if (action.action === 'transpose') setTranspose(transpose + action.by);
         else if (action.action === 'lyrics') toggleLyrics();
         else if (rowViews[action.row] && !rowViews[action.row].heard.disabled)
           rowViews[action.row].heard.click();
@@ -1265,6 +1375,7 @@
       paintRows();
       paintPlay();
       paintSpeed();
+      paintTranspose();
       // Lays the piano out too, beside the words when they are open.
       paintLyricsPane();
     }

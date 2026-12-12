@@ -13,7 +13,8 @@
  *
  * The keyboard's layout is the app's own (`src/features/extraction/lead/keyboardGeometry.ts`),
  * ported, and so is the Lead screen's "Now": what an instrument's notes are and the chord they make
- * (`noteTimeline.ts`, `chordName.ts`, `noteNames.ts`). Tests keep each port the same as the app.
+ * (`noteTimeline.ts`, `chordName.ts`, `noteNames.ts`), the chord spelling (`spelling.ts`) and the
+ * transpose of chords and keys (`transpose.ts`, `keys.ts`). Tests keep each port the same as the app.
  */
 (function (root) {
   'use strict';
@@ -84,6 +85,15 @@
   let CHORD_NAME = /^([A-G])([#b♯♭]?)([^/\s]*)(?:\/([A-G])([#b♯♭]?))?$/;
   let GROUP_SEPARATOR = /([\s\-–—|,]+|[()])/;
   let SEPARATOR_ONLY = /^[\s\-–—|,()]+$/;
+  /** How far the transpose goes each way: the app mixer's `MAX_TRANSPOSE`. */
+  let TRANSPOSE_MAX = 6;
+  /** A key as the app reads one (`keys.ts`): "G", "F#m", "Bb", "E minor". */
+  let KEY_NAME = /^([A-G])([#b♯♭]?)\s*([A-Za-z-]*)$/;
+  let MINOR_WORDS = ['m', 'min', 'minor', '-'];
+  let MAJOR_WORDS = ['', 'maj', 'major'];
+  /** The keys written with flats (the app's `FLAT_KEYS`): F, Bb, Eb, Ab, Db, Gb, and Dm to Ebm. */
+  let FLAT_MAJOR_KEYS = [5, 10, 3, 8, 1, 6];
+  let FLAT_MINOR_KEYS = [2, 7, 0, 5, 10, 3];
   /** Chords on one line of a song's chord chart, when it has no words. */
   let CHART_CHORDS = 4;
   /** Every kind of chord named, commonest first, with its suffix and its notes above the root. */
@@ -462,6 +472,130 @@
       chord.suffix +
       (chord.bass === null ? '' : '/' + spellPitchClass(chord.bass.index, flats, spelling))
     );
+  }
+
+  // --- Transpose: the app's `transpose.ts` and `keys.ts` -------------------------------------------
+
+  function wrapSemitones(semitones) {
+    let value = Math.round(Number(semitones));
+    return Number.isFinite(value) ? ((value % 12) + 12) % 12 : 0;
+  }
+
+  /** A whole number of semitones the transpose can reach (the app's `clampTranspose`). */
+  function clampTranspose(semitones) {
+    let value = Number(semitones);
+    if (!Number.isFinite(value)) return 0;
+    return Math.max(-TRANSPOSE_MAX, Math.min(TRANSPOSE_MAX, Math.round(value)));
+  }
+
+  /** "+2", "−3", "0": signed, so the direction is never guessed (the app's `transposeLabel`). */
+  function transposeLabel(semitones) {
+    if (semitones > 0) return '+' + semitones;
+    if (semitones < 0) return '−' + -semitones;
+    return '0';
+  }
+
+  /** Said aloud: "Original key", "2 semitones up" (the app's `transposeValue`). */
+  function transposeWords(semitones) {
+    if (semitones === 0) return 'Original key';
+    let size = Math.abs(semitones);
+    return size + ' semitone' + (size === 1 ? '' : 's') + ' ' + (semitones > 0 ? 'up' : 'down');
+  }
+
+  function isFlatKey(tonic, mode) {
+    return (mode === 'minor' ? FLAT_MINOR_KEYS : FLAT_MAJOR_KEYS).indexOf(tonic) >= 0;
+  }
+
+  /** A key read as the app reads it (`parseKey`): its tonic, major or minor, and its spelling. */
+  function readKey(input) {
+    let match = KEY_NAME.exec(String(input).trim());
+    if (match === null) return null;
+    let accidental = accidentalOf(match[2]);
+    let tonic =
+      (LETTERS[match[1]] + (accidental === '#' ? 1 : accidental === 'b' ? -1 : 0) + 12) % 12;
+    let word = match[3] === 'M' ? 'maj' : match[3].toLowerCase();
+    let mode =
+      MINOR_WORDS.indexOf(word) >= 0 ? 'minor' : MAJOR_WORDS.indexOf(word) >= 0 ? 'major' : null;
+    if (mode === null) return null;
+    let flats = accidental === 'b' ? true : accidental === '#' ? false : isFlatKey(tonic, mode);
+    return { tonic: tonic, mode: mode, flats: flats };
+  }
+
+  /** Whether a key is written with flats (the app's `keyPrefersFlats`). */
+  function keyPrefersFlats(key) {
+    let parsed = readKey(key);
+    return parsed ? parsed.flats : false;
+  }
+
+  /**
+   * The key `semitones` away, with flats when it is a flat key (the app's `keyFromOffset`). No move
+   * keeps the key's own spelling; what is not a key comes back as it is.
+   */
+  function keyFromOffset(key, semitones) {
+    let parsed = readKey(key);
+    if (parsed === null) return key;
+    let shift = wrapSemitones(semitones);
+    let tonic = (parsed.tonic + shift) % 12;
+    let flats = shift === 0 ? parsed.flats : isFlatKey(tonic, parsed.mode);
+    return (flats ? FLAT_NAMES : NOTE_NAMES)[tonic] + (parsed.mode === 'minor' ? 'm' : '');
+  }
+
+  /**
+   * A chord `semitones` higher (the app's `transposeChord`): the suffix kept, a slash bass moved with
+   * the root, each chord of a group moved. Flats when `preferFlats` says so; when it says nothing, as
+   * the chord was written. "N.C." and what is not a chord come back as they are.
+   */
+  function transposeChord(name, semitones, preferFlats) {
+    let parts = chordGroupParts(name);
+    if (parts !== null) {
+      return parts
+        .map(function (part) {
+          return SEPARATOR_ONLY.test(part) ? part : transposeChord(part, semitones, preferFlats);
+        })
+        .join('');
+    }
+    let chord = readChordName(name);
+    if (chord === null) return name;
+    let shift = wrapSemitones(semitones);
+    if (shift === 0 && preferFlats === undefined) return name;
+    let flats =
+      preferFlats !== undefined
+        ? preferFlats
+        : /b$/.test(chord.root.name) || (chord.bass !== null && /b$/.test(chord.bass.name));
+    let names = flats ? FLAT_NAMES : NOTE_NAMES;
+    return (
+      names[(chord.root.index + shift) % 12] +
+      chord.suffix +
+      (chord.bass === null ? '' : '/' + names[(chord.bass.index + shift) % 12])
+    );
+  }
+
+  /**
+   * A chord of the song as the page shows it, `semitones` from the song's `key`: moved and spelled
+   * for the key it lands in, then as chosen — Chords + Lyrics' rule (`transposeChart`, then
+   * `respellChart`). Unmoved, only the choice applies.
+   */
+  function chordIn(name, semitones, key, spelling) {
+    if (semitones % 12 === 0) return respellChord(name, spelling);
+    let landed = key ? keyFromOffset(key, semitones) : null;
+    let flats = landed === null ? undefined : keyPrefersFlats(landed);
+    return respellChord(transposeChord(name, semitones, flats), spelling);
+  }
+
+  /**
+   * A chord named from an instrument's notes, `semitones` higher: what the app's Lead names from the
+   * notes moved (sharps, then as chosen).
+   */
+  function notesChordIn(name, semitones, spelling) {
+    return respellChord(
+      semitones % 12 === 0 ? name : transposeChord(name, semitones, false),
+      spelling,
+    );
+  }
+
+  /** The song's key `semitones` away, spelled as chosen. */
+  function keyIn(key, semitones, spelling) {
+    return respellChord(keyFromOffset(key, semitones), spelling);
   }
 
   /**
@@ -987,7 +1121,7 @@
 
   /**
    * What a key does in the player: play or pause, back or ahead five seconds, slower or faster, a
-   * row's switch.
+   * semitone down or up, the words, a row's switch.
    */
   function shortcut(key) {
     if (key === ' ' || key === 'Spacebar' || key === 'k') return { action: 'toggle' };
@@ -995,6 +1129,8 @@
     if (key === 'ArrowRight') return { action: 'seek', by: 5 };
     if (key === '-' || key === '_') return { action: 'rate', by: -1 };
     if (key === '=' || key === '+') return { action: 'rate', by: 1 };
+    if (key === '[' || key === '{') return { action: 'transpose', by: -1 };
+    if (key === ']' || key === '}') return { action: 'transpose', by: 1 };
     if (key === 'l' || key === 'L') return { action: 'lyrics' };
     if (/^[1-7]$/.test(key)) return { action: 'switch', row: Number(key) - 1 };
     return null;
@@ -1031,6 +1167,16 @@
     hasSpelling: hasSpelling,
     spellingPairs: spellingPairs,
     respellChord: respellChord,
+    TRANSPOSE_MAX: TRANSPOSE_MAX,
+    clampTranspose: clampTranspose,
+    transposeLabel: transposeLabel,
+    transposeWords: transposeWords,
+    keyPrefersFlats: keyPrefersFlats,
+    keyFromOffset: keyFromOffset,
+    transposeChord: transposeChord,
+    chordIn: chordIn,
+    notesChordIn: notesChordIn,
+    keyIn: keyIn,
     lineWords: lineWords,
     lineIndexAt: lineIndexAt,
     LINE_LINGER_MS: LINE_LINGER_MS,
